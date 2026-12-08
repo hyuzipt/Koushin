@@ -298,8 +298,9 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 		case <-t.C:
 		}
 
-		if !discordRPCEnabled() {
+		if !discordRPCEnabled() || !store.suwayomiEnabled() {
 			mgr.close(appID)
+			lastMangaID = 0 // restart the reading timer if it's turned back on
 			continue
 		}
 

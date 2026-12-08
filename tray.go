@@ -27,6 +27,7 @@ var (
 	menuCorrectAnime  *systray.MenuItem
 	menuAniListTrack  *systray.MenuItem
 	menuFillerWarn    *systray.MenuItem
+	menuSuwayomi      *systray.MenuItem
 	menuRunOnStartup  *systray.MenuItem
 	menuCheckUpdate   *systray.MenuItem
 	menuQuit          *systray.MenuItem
@@ -163,6 +164,7 @@ func refreshAuthMenu() {
 
 	setChecked(menuDiscordRPC, rpcOn)
 	setChecked(menuFillerWarn, warnFiller)
+	setChecked(menuSuwayomi, store.suwayomiEnabled())
 	setChecked(menuAniListTrack, trackOn)
 	setEnabled(menuAniListTrack, signedIn)
 	setChecked(menuToggleProfile, signedIn && showAni)
@@ -290,6 +292,8 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 		"Toggle whether Koushin updates your AniList progress while watching", trackOn)
 	menuFillerWarn = systray.AddMenuItemCheckbox("Warn for filler episodes",
 		"Show a warning when watching filler episodes (when available)", warnFiller)
+	menuSuwayomi = systray.AddMenuItemCheckbox("Show manga from Suwayomi",
+		"Show the manga you're reading in Suwayomi on Discord", store.suwayomiEnabled())
 	systray.AddSeparator()
 
 	addPartyMenu(ctx)
@@ -349,6 +353,10 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 
 			case <-menuFillerWarn.ClickedCh:
 				store.toggle(&store.WarnFiller)
+				refreshAuthMenu()
+
+			case <-menuSuwayomi.ClickedCh:
+				store.toggle(&store.SuwayomiEnabled)
 				refreshAuthMenu()
 
 			case <-menuRunOnStartup.ClickedCh:

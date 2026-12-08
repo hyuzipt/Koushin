@@ -20,9 +20,10 @@ type authStore struct {
 	ShowAniProfile  bool
 	AniListTracking bool
 
-	DiscordRPC   bool
-	WarnFiller   bool
-	RunOnStartup bool
+	DiscordRPC      bool
+	WarnFiller      bool
+	RunOnStartup    bool
+	SuwayomiEnabled bool // show manga read in Suwayomi
 
 	// PartySyncAniList is the last choice for "Also update my AniList" when
 	// joining a watch party.
@@ -41,6 +42,7 @@ type authFile struct {
 	DiscordRPC       *bool `json:"discord_rpc"`
 	WarnFiller       bool  `json:"warn_filler"`
 	RunOnStartup     bool  `json:"run_on_startup"`
+	SuwayomiEnabled  *bool `json:"suwayomi_enabled"`
 	PartySyncAniList *bool `json:"party_sync_anilist"`
 }
 
@@ -84,6 +86,7 @@ func (a *authStore) Load() {
 	a.DiscordRPC = boolOr(f.DiscordRPC, true)
 	a.WarnFiller = f.WarnFiller
 	a.RunOnStartup = f.RunOnStartup
+	a.SuwayomiEnabled = boolOr(f.SuwayomiEnabled, true)
 	a.PartySyncAniList = boolOr(f.PartySyncAniList, true)
 }
 
@@ -99,6 +102,7 @@ func (a *authStore) Save() {
 		DiscordRPC:       &a.DiscordRPC,
 		WarnFiller:       a.WarnFiller,
 		RunOnStartup:     a.RunOnStartup,
+		SuwayomiEnabled:  &a.SuwayomiEnabled,
 		PartySyncAniList: &a.PartySyncAniList,
 	}
 	b, _ := json.MarshalIndent(f, "", "  ")
@@ -127,13 +131,19 @@ func (a *authStore) toggle(field *bool) bool {
 	return on
 }
 
+func (a *authStore) suwayomiEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.SuwayomiEnabled
+}
+
 func (a *authStore) warnFiller() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.WarnFiller
 }
 
-var store = &authStore{Path: appDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true, PartySyncAniList: true}
+var store = &authStore{Path: appDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true, SuwayomiEnabled: true, PartySyncAniList: true}
 
 // overrideStore remembers manual "Select correct anime" picks, keyed by series.
 type overrideStore struct {
