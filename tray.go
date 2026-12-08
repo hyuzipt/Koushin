@@ -292,7 +292,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 		"Show a warning when watching filler episodes (when available)", warnFiller)
 	systray.AddSeparator()
 
-	addSimulMenu(ctx) // no-op unless built with -tags simul
+	addPartyMenu(ctx)
 
 	menuRunOnStartup = systray.AddMenuItemCheckbox("Run on Windows startup",
 		"Automatically start Koushin when you sign in to Windows", runOnStartup)
@@ -304,6 +304,14 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 
 	refreshAuthMenu()
 	go refreshViewerFromToken(ctx)
+
+	// Invite links: from later launches, and from this launch's own argument.
+	if instanceListener != nil {
+		go serveInstanceMessages(ctx, instanceListener)
+	}
+	if len(os.Args) > 1 {
+		go handleDeepLink(ctx, os.Args[1])
+	}
 
 	go func() {
 		for {

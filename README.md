@@ -24,6 +24,7 @@ A small Windows tray app. You download it, run it, and forget it's there.
 - **Rewatch aware**: shows *Rewatching* when a show is already Completed or Repeating on your list
 - **Smart matching**: parses release filenames, debrid/stream links and `E00`-numbered releases. If a match is wrong, pick the right entry once and it sticks for the whole series
 - **Filler warnings**: optional heads-up from [animefillerlist.com](https://www.animefillerlist.com)
+- **Watch parties**: host a room and share an invite link. Friends' Discord status follows what you're watching, and their AniList can update too. No port forwarding needed
 - **Manga too**: shows what you're reading in [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)
 - **Self-updating**: a one-click update check, a startup toggle and a Start Menu shortcut
 
@@ -40,6 +41,16 @@ input-ipc-server=\\.\pipe\mpv-pipe
 **3.** Play something. Your status appears in Discord automatically.
 
 Everything else is in the **tray menu** (right-click the icon). That's where you sign in to AniList, fix a wrong match, toggle each feature and check for updates.
+
+## Watch parties
+
+Watching with friends while one person screenshares on Discord? Koushin can keep everyone's status and list in sync:
+
+1. **Host:** tray → **Watch party → Host a watch party**. An invite link is copied to your clipboard. Paste it in your Discord chat.
+2. **Friends:** click the link (it opens Koushin), or use **Watch party → Join a watch party…** and type the room code.
+3. While the host plays anime in mpv, everyone's Discord status shows it, just like their own. Tick **Also update my AniList** when joining to have your progress update whenever the host finishes an episode.
+
+Everyone connects out to a small relay server, so nobody needs to forward ports or change router settings. The room closes when the host ends it, or 10 minutes after the host goes offline.
 
 <details>
 <summary><b>Manga (Suwayomi)</b></summary>
@@ -60,6 +71,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 | `MPV_PIPE` | `\\.\pipe\mpv-pipe` | mpv IPC pipe path |
 | `POLL_MS` | `250` | mpv polling interval in ms (min 200) |
 | `HTTP_USER_AGENT` | `koushin/<version>` | User agent sent with API requests |
+| `KOUSHIN_RELAY_URL` | built in | Watch party relay address |
 | `SUWAYOMI_URL` | `http://localhost:4567` | Suwayomi server address |
 | `SUWAYOMI_POLL_SEC` | `5` | Suwayomi polling interval (1–60) |
 | `SUWAYOMI_READING_TIMEOUT_SEC` | `120` | Idle time before reading status clears (10–600) |
@@ -74,6 +86,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 - **Nothing shows in Discord**: Make sure the Discord desktop app is running, *Settings → Activity Privacy → Share my activity* is on, and **Enable Discord Rich Presence** is checked in the tray.
 - **mpv isn't detected**: Check the `input-ipc-server` line in `mpv.conf` and restart mpv.
 - **Wrong anime is matched**: Use tray → **Select correct anime…** while the episode is playing. Your choice is remembered for the whole series.
+- **Watch party invite link doesn't open Koushin**: Start Koushin once first (it registers `koushin://` links), then click the link again. Or join with the room code from the tray menu.
 - **"AniList rate limited" in the tray tooltip**: AniList limits how many requests apps can make. Koushin waits and retries automatically.
 
 Settings, your AniList token, manual matches and `koushin.log` are stored in `%AppData%\Koushin`.
@@ -94,6 +107,8 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o Koushin.exe
 ```
 
 From macOS or Linux, cross-compile by prefixing the build with `GOOS=windows GOARCH=amd64`.
+
+Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `config.go`.
 
 </details>
 

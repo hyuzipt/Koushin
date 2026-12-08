@@ -1,0 +1,26 @@
+{
+  // Koushin watch party relay. Deploy with: npx wrangler deploy
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "koushin-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+
+  // One Durable Object per watch party room. SQLite-backed objects are the
+  // kind available on the free Workers plan.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+
+  // Light abuse protection, per IP address.
+  "ratelimits": [
+    { "name": "CREATE_LIMITER", "namespace_id": "4801", "simple": { "limit": 10, "period": 60 } },
+    { "name": "CONNECT_LIMITER", "namespace_id": "4802", "simple": { "limit": 60, "period": 60 } }
+  ],
+
+  "vars": {
+    "DOWNLOAD_URL": "https://github.com/hyuzipt/Koushin/releases/latest"
+  },
+
+  "observability": { "enabled": true }
+}

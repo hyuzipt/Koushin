@@ -24,11 +24,9 @@ type authStore struct {
 	WarnFiller   bool
 	RunOnStartup bool
 
-	// Simulwatching settings. The feature is currently disabled (see
-	// simul.go), but the values are kept so they survive a round trip.
-	SimulPort     int
-	SimulAutoUPnP bool
-	SimulJoinSync bool
+	// PartySyncAniList is the last choice for "Also update my AniList" when
+	// joining a watch party.
+	PartySyncAniList bool
 }
 
 // authFile is the on-disk layout of auth.json. Pointer fields default to
@@ -40,12 +38,10 @@ type authFile struct {
 	ShowAniProfile  bool   `json:"show_ani_profile"`
 	AniListTracking *bool  `json:"anilist_tracking"`
 
-	DiscordRPC    *bool `json:"discord_rpc"`
-	WarnFiller    bool  `json:"warn_filler"`
-	RunOnStartup  bool  `json:"run_on_startup"`
-	SimulPort     int   `json:"simul_port"`
-	SimulAutoUPnP *bool `json:"simul_auto_upnp"`
-	SimulJoinSync bool  `json:"simul_join_sync"`
+	DiscordRPC       *bool `json:"discord_rpc"`
+	WarnFiller       bool  `json:"warn_filler"`
+	RunOnStartup     bool  `json:"run_on_startup"`
+	PartySyncAniList *bool `json:"party_sync_anilist"`
 }
 
 func boolOr(p *bool, def bool) bool {
@@ -88,9 +84,7 @@ func (a *authStore) Load() {
 	a.DiscordRPC = boolOr(f.DiscordRPC, true)
 	a.WarnFiller = f.WarnFiller
 	a.RunOnStartup = f.RunOnStartup
-	a.SimulPort = f.SimulPort
-	a.SimulAutoUPnP = boolOr(f.SimulAutoUPnP, true)
-	a.SimulJoinSync = f.SimulJoinSync
+	a.PartySyncAniList = boolOr(f.PartySyncAniList, true)
 }
 
 func (a *authStore) Save() {
@@ -102,12 +96,10 @@ func (a *authStore) Save() {
 		ShowAniProfile:  a.ShowAniProfile,
 		AniListTracking: &a.AniListTracking,
 
-		DiscordRPC:    &a.DiscordRPC,
-		WarnFiller:    a.WarnFiller,
-		RunOnStartup:  a.RunOnStartup,
-		SimulPort:     a.SimulPort,
-		SimulAutoUPnP: &a.SimulAutoUPnP,
-		SimulJoinSync: a.SimulJoinSync,
+		DiscordRPC:       &a.DiscordRPC,
+		WarnFiller:       a.WarnFiller,
+		RunOnStartup:     a.RunOnStartup,
+		PartySyncAniList: &a.PartySyncAniList,
 	}
 	b, _ := json.MarshalIndent(f, "", "  ")
 	a.mu.RUnlock()
@@ -141,7 +133,7 @@ func (a *authStore) warnFiller() bool {
 	return a.WarnFiller
 }
 
-var store = &authStore{Path: appDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true}
+var store = &authStore{Path: appDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true, PartySyncAniList: true}
 
 // overrideStore remembers manual "Select correct anime" picks, keyed by series.
 type overrideStore struct {

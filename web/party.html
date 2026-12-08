@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koushin · Join a watch party</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f8; --panel: #fff; --text: #17171c; --muted: #6b6b76;
+    --line: #e6e6eb; --accent: #c0392b; --accent-text: #fff; --ok: #1e8e3e;
+    --err-bg: #fdecea; --err-text: #9b1c13;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111114; --panel: #1a1a1f; --text: #ececf1; --muted: #9a9aa6;
+      --line: #2a2a31; --accent: #e0584a; --ok: #4cc26b;
+      --err-bg: #3a1714; --err-text: #ffb4a9;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main {
+    width: calc(100% - 40px); max-width: 420px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 16px; padding: 32px 28px;
+  }
+  .brand { color: var(--accent); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+  h1 { font-size: 20px; margin: 4px 0 6px; font-weight: 650; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  label.field { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+  #code {
+    width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); outline: none; text-align: center;
+    font: 600 24px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .12em; text-transform: uppercase;
+  }
+  #code:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 18px 0 4px; cursor: pointer; }
+  .check input { margin-top: 3px; accent-color: var(--accent); width: 16px; height: 16px; }
+  .check small { display: block; color: var(--muted); }
+  .check.disabled { opacity: .6; cursor: default; }
+  button {
+    width: 100%; margin-top: 20px; padding: 11px; border: 0; border-radius: 10px; cursor: pointer;
+    background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 600; font-size: 15px;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+  .error { display: none; margin-top: 16px; background: var(--err-bg); color: var(--err-text); padding: 10px 12px; border-radius: 8px; }
+  .error.show { display: block; }
+  .done { text-align: center; padding: 12px 0; }
+  .done .tick { width: 48px; height: 48px; border-radius: 50%; background: var(--ok); color: #fff; display: inline-grid; place-items: center; font-size: 26px; }
+  .done h2 { margin: 14px 0 4px; font-size: 18px; }
+  .done p { color: var(--muted); margin: 0; }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="brand">Koushin</div>
+  <h1>Join a watch party</h1>
+  <p class="sub">Your Discord status will follow what the host is watching.</p>
+
+  <label class="field" for="code">Room code</label>
+  <input id="code" maxlength="64" placeholder="ABCD-2345" autocomplete="off" spellcheck="false" autofocus>
+
+  <label class="check" id="syncWrap">
+    <input type="checkbox" id="sync">
+    <span><span id="syncLabel">Also update my AniList</span>
+      <small id="syncHint">Your progress updates when the host finishes an episode.</small></span>
+  </label>
+
+  <button id="join" disabled>Join</button>
+  <div class="error" id="error"></div>
+</main>
+
+<script>
+(() => {
+  const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+  const $ = (id) => document.getElementById(id);
+  const code = $('code'), join = $('join'), errorEl = $('error');
+  const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+  const api = (path, opts = {}) =>
+    fetch(path, { ...opts, headers: { 'X-Koushin-Token': token, 'Content-Type': 'application/json' } });
+
+  // Accepts a pasted invite link, any case, with or without the dash.
+  function clean(raw) {
+    let s = raw.trim().split(/[?#]/)[0].replace(/\/+$/, '');
+    if (s.includes('/')) s = s.slice(s.lastIndexOf('/') + 1);
+    s = s.toUpperCase().replace(/[\s-]/g, '');
+    return s;
+  }
+  function valid(s) { return s.length === 8 && [...s].every((c) => ALPHABET.includes(c)); }
+  function pretty(s) { return s.length > 4 ? s.slice(0, 4) + '-' + s.slice(4, 8) : s; }
+
+  function showError(msg) { errorEl.textContent = msg || ''; errorEl.classList.toggle('show', !!msg); }
+
+  code.addEventListener('input', () => {
+    const s = clean(code.value);
+    if (code.value.includes('/') || code.value.length > 9) code.value = pretty(s);
+    join.disabled = !valid(s);
+    showError('');
+  });
+  code.addEventListener('blur', () => { const s = clean(code.value); if (valid(s)) code.value = pretty(s); });
+  code.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !join.disabled) join.click(); });
+
+  join.addEventListener('click', async () => {
+    const s = clean(code.value);
+    if (!valid(s)) return;
+    join.disabled = true;
+    join.textContent = 'Joining…';
+    showError('');
+    try {
+      const res = await api('/api/join', { method: 'POST', body: JSON.stringify({ code: pretty(s), syncAniList: $('sync').checked }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || 'Could not join.');
+      const wrap = document.createElement('div');
+      wrap.className = 'done';
+      const tick = document.createElement('div'); tick.className = 'tick'; tick.textContent = '✓';
+      const h = document.createElement('h2'); h.textContent = `You're in ${pretty(s)}`;
+      const p = document.createElement('p'); p.textContent = 'Your Discord status now follows the host. You can close this tab.';
+      wrap.append(tick, h, p);
+      $('app').replaceChildren(wrap);
+      setTimeout(() => { try { window.open('', '_self'); window.close(); } catch (_) {} }, 1500);
+    } catch (e) {
+      showError(e.message === 'Failed to fetch' ? 'Koushin is not responding. Is it still running?' : e.message);
+      join.disabled = false;
+      join.textContent = 'Join';
+    }
+  });
+
+  (async () => {
+    try {
+      const res = await api('/api/context');
+      if (!res.ok) throw new Error();
+      const ctx = await res.json();
+      if (ctx.code) { code.value = ctx.code; join.disabled = !valid(clean(ctx.code)); }
+      if (ctx.signedIn) {
+        $('sync').checked = !!ctx.syncAniList;
+        if (ctx.username) $('syncLabel').textContent = `Also update my AniList (@${ctx.username})`;
+      } else {
+        $('sync').disabled = true;
+        $('syncWrap').classList.add('disabled');
+        $('syncHint').textContent = 'Sign in to AniList from the Koushin tray menu to use this.';
+      }
+      if (!ctx.configured) { showError("Watch parties aren't set up in this build of Koushin yet."); join.disabled = true; code.disabled = true; }
+      else if (ctx.hosting) { showError("You're hosting a watch party right now. End it from the tray menu before joining another."); join.disabled = true; }
+      if (ctx.code && !join.disabled) join.focus();
+    } catch (_) {
+      showError('This page has expired. Use Watch party → Join a watch party… from the Koushin tray menu again.');
+      code.disabled = true;
+    }
+  })();
+})();
+</script>
+</body>
+</html>

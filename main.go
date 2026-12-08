@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,9 @@ type resolveRequest struct {
 }
 
 var resolveCh = make(chan resolveRequest, 8)
+
+// instanceListener receives invite links forwarded by later launches.
+var instanceListener net.Listener
 
 // presenceCache holds what is currently shown for the playing file.
 type presenceCache struct {
@@ -48,7 +52,7 @@ func (c *presenceCache) snapshot() (name, ep, cover string, aniID, totalEps int,
 	return c.lastAni, c.lastEp, c.lastCover, c.lastAniID, c.lastTotalEps, c.lastRewatch
 }
 
-// playbackSnapshot is the playback state shared with Simulwatching peers.
+// playbackSnapshot is the host's playback state, shared with watch party viewers.
 type playbackSnapshot struct {
 	Anime      string
 	Episode    string
@@ -60,17 +64,18 @@ type playbackSnapshot struct {
 	Pos        float64
 	Dur        float64
 	Ready      bool
-	HostFile   string
-	HostSeason int
 }
 
 func main() {
-	// Single-instance guard: a second copy exits immediately.
-	ln, err := net.Listen("tcp", "127.0.0.1:45222")
+	// Single-instance guard: a second copy hands its invite link (if any) to
+	// the running one and exits.
+	ln, err := net.Listen("tcp", instanceAddr)
 	if err != nil {
+		forwardToRunningInstance(os.Args[1:])
 		return
 	}
 	defer ln.Close()
+	instanceListener = ln
 
 	firstRun := !fileExists(store.file())
 	cfg := loadConfig()
@@ -92,6 +97,9 @@ func main() {
 	if err := ensureStartMenuShortcut(); err != nil {
 		logAppend("startmenu: failed to ensure shortcut: ", err.Error())
 	}
+	if err := registerURLProtocol(); err != nil {
+		logAppend("protocol: failed to register koushin:// links: ", err.Error())
+	}
 
 	overrides.Load()
 	runWithTray(func(ctx context.Context) { run(ctx, cfg) }, nil)
@@ -107,8 +115,8 @@ func run(ctx context.Context, cfg Config) {
 	}
 
 	for ctx.Err() == nil {
-		if simulJoined() {
-			simulApplyJoinStateToUI(cfg, mgr)
+		if partyViewing() {
+			partyApplyViewerPresence(cfg, mgr)
 			sleepCtx(ctx, 500*time.Millisecond)
 			continue
 		}
@@ -219,10 +227,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 	publishHostState := func() {
 		aname, ep, cover, aniID, totalEps, rewatch := cache.snapshot()
 		pos, dur, paused := position()
-		curTrack.mu.RLock()
-		season := curTrack.WantSeason
-		curTrack.mu.RUnlock()
-		simulPublish(playbackSnapshot{
+		partyPublish(playbackSnapshot{
 			Anime:      strings.TrimSpace(aname),
 			Episode:    strings.TrimSpace(ep),
 			AniID:      aniID,
@@ -233,8 +238,6 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			Pos:        pos,
 			Dur:        dur,
 			Ready:      ready && playing,
-			HostFile:   strings.TrimSpace(currentFileKey),
-			HostSeason: season,
 		})
 	}
 
@@ -361,7 +364,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			return
 		}
 		reported[k] = true
-		simulPublishSync(aid, epNum, totalEps)
+		partyPublishSync(aid, epNum, totalEps)
 
 		if !anilistTrackingEnabled() {
 			return
@@ -390,13 +393,13 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			}
 
 		case <-mpvTicker.C:
-			if simulJoined() {
-				simulApplyJoinStateToUI(cfg, mgr)
+			if partyViewing() {
+				partyApplyViewerPresence(cfg, mgr)
 				continue
 			}
 			st, err := mpv.state()
 			if err != nil {
-				simulPublishIdle()
+				partyPublishIdle()
 				stopPlayback()
 				switch {
 				case errors.Is(err, errMpvNoFile) && mpv.alive():
@@ -437,8 +440,8 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			publishHostState()
 
 		case <-uiTicker.C:
-			if simulJoined() {
-				simulApplyJoinStateToUI(cfg, mgr)
+			if partyViewing() {
+				partyApplyViewerPresence(cfg, mgr)
 				continue
 			}
 			// With slow mpv polling, keep the presence ticking between polls.

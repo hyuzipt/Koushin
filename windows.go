@@ -145,3 +145,43 @@ func hiddenCommand(name string, args ...string) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	return cmd
 }
+
+// registerURLProtocol makes koushin:// links (watch party invites) open
+// Koushin. It only touches the current user's registry and is refreshed on
+// every start so it follows the exe if it moves.
+func registerURLProtocol() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.Abs(exe); err != nil {
+		return err
+	}
+	set := func(path, name, value string) error {
+		k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\koushin`+path, registry.SET_VALUE)
+		if err != nil {
+			return err
+		}
+		defer k.Close()
+		return k.SetStringValue(name, value)
+	}
+	steps := []struct{ path, name, value string }{
+		{``, ``, `URL:Koushin watch party`},
+		{``, `URL Protocol`, ``},
+		{`\DefaultIcon`, ``, `"` + exe + `",0`},
+		{`\shell\open\command`, ``, `"` + exe + `" "%1"`},
+	}
+	for _, s := range steps {
+		if err := set(s.path, s.name, s.value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyToClipboard puts text on the Windows clipboard using clip.exe.
+func copyToClipboard(text string) error {
+	cmd := hiddenCommand("clip")
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run()
+}
