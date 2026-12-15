@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"koushin/internal/stats"
 	"net"
 	"net/http"
 	"sort"
@@ -37,10 +38,15 @@ func anilistCooldown() time.Duration {
 
 func anilistPauseFor(d time.Duration) {
 	anilistLimit.mu.Lock()
-	if until := time.Now().Add(d); until.After(anilistLimit.until) {
+	now := time.Now()
+	started := !anilistLimit.until.After(now)
+	if until := now.Add(d); until.After(anilistLimit.until) {
 		anilistLimit.until = until
 	}
 	anilistLimit.mu.Unlock()
+	if started {
+		statsAniList(stats.KindAniListLimit, stats.AniListInfo{WaitSec: d.Seconds()})
+	}
 }
 
 // anilistDo sends a request to AniList, honouring its rate limit. A 429
@@ -661,9 +667,28 @@ mutation($mediaId:Int, $progress:Int, $status:MediaListStatus) {
 	return anilistGraphQL(ctx, token, "", m, vars, nil)
 }
 
-func syncAniListProgress(ctx context.Context, token string, userID int, mediaID int, progress int, totalEps int) error {
+// syncResult describes what a progress sync did to the list entry.
+type syncResult struct {
+	statusBefore   string
+	progressBefore int
+	statusAfter    string
+}
+
+// statsInfo turns a sync into a statistics record.
+func (r syncResult) statsInfo(userID, aniID, ep, total int, method string, err error) stats.AniListInfo {
+	return stats.AniListInfo{
+		UserID: userID, AniID: aniID, Episode: ep, TotalEps: total, Method: method,
+		StatusBefore: r.statusBefore, ProgressBefore: r.progressBefore, StatusAfter: r.statusAfter,
+		OK: err == nil, Error: errorClass(err),
+	}
+}
+
+// syncAniListProgressInfo updates progress and reports the entry's status
+// before and after (from the lookup the sync already does).
+func syncAniListProgressInfo(ctx context.Context, token string, userID int, mediaID int, progress int, totalEps int) (syncResult, error) {
+	var res syncResult
 	if strings.TrimSpace(token) == "" || userID <= 0 || mediaID <= 0 || progress <= 0 {
-		return errors.New("invalid sync parameters")
+		return res, errors.New("invalid sync parameters")
 	}
 	if totalEps == 1 && progress > 1 {
 		progress = 1
@@ -675,7 +700,9 @@ func syncAniListProgress(ctx context.Context, token string, userID int, mediaID 
 	var existingStatus string
 	if e, err := getMediaListEntry(ctx, token, userID, mediaID); err == nil && e != nil {
 		existingStatus = strings.TrimSpace(e.Status)
+		res.progressBefore = e.Progress
 	}
+	res.statusBefore = strings.ToUpper(existingStatus)
 
 	targetStatus := aniStatusCurrent
 	switch strings.ToUpper(existingStatus) {
@@ -695,7 +722,8 @@ func syncAniListProgress(ctx context.Context, token string, userID int, mediaID 
 		targetStatus = aniStatusCompleted
 	}
 
-	return saveMediaListEntry(ctx, token, mediaID, progress, targetStatus)
+	res.statusAfter = targetStatus
+	return res, saveMediaListEntry(ctx, token, mediaID, progress, targetStatus)
 }
 
 func refreshViewerFromToken(ctx context.Context) {

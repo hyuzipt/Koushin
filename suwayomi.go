@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"koushin/internal/stats"
 	"math"
 	"net/http"
 	"os"
@@ -287,6 +288,20 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 	t := time.NewTicker(poll)
 	defer t.Stop()
 
+	// When Suwayomi isn't running, check less often (up to every 30 s) and
+	// go back to the normal interval as soon as it answers.
+	interval := poll
+	setInterval := func(d time.Duration) {
+		if d != interval {
+			interval = d
+			t.Reset(d)
+		}
+	}
+	maxIdlePoll := max(poll, 30*time.Second)
+
+	reading := &mangaReading{}
+	defer reading.end("app-exit")
+
 	clear := func() {
 		mgr.setActivity(appID, nil)
 	}
@@ -301,6 +316,8 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 		if !discordRPCEnabled() || !store.suwayomiEnabled() {
 			mgr.close(appID)
 			lastMangaID = 0 // restart the reading timer if it's turned back on
+			reading.end("disabled")
+			setInterval(poll)
 			continue
 		}
 
@@ -313,24 +330,36 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 			c2()
 			if !alive {
 				clear()
+				reading.end("suwayomi-closed")
+				setInterval(min(interval*2, maxIdlePoll))
 			}
 			continue
 		}
+		setInterval(poll)
 		if ch == nil {
 			clear()
 			continue
 		}
 
+		firstSeen := lastSeenLastReadAt == ""
+		changed := false
 		if strings.TrimSpace(ch.LastReadAt) != "" {
 			if ch.LastReadAt != lastSeenLastReadAt {
 				lastSeenLastReadAt = ch.LastReadAt
 				lastChangedAt = time.Now()
+				changed = true
 			}
 		}
 		active := !lastChangedAt.IsZero() && time.Since(lastChangedAt) < idleTimeout
 		if !active {
 			clear()
+			reading.end("idle")
 			continue
+		}
+		// For statistics, only count reading that's actually happening now:
+		// right after startup, the latest chapter may have been read long ago.
+		if changed && (!firstSeen || readRecently(ch.LastReadAt, idleTimeout)) {
+			reading.activity(ch, cache[ch.Manga.ID])
 		}
 
 		mangaID := ch.Manga.ID
@@ -360,4 +389,67 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 		act := buildSuwayomiActivity(title, state, cover, cfg.SmallImage, aniURL, startedAt)
 		mgr.setActivity(appID, act)
 	}
+}
+
+// mangaReading follows one reading session for statistics: chapters read in
+// a row without an idle gap. Suwayomi only reports when a page was last
+// read, so the session length is the window between the first and the last
+// page turn.
+type mangaReading struct {
+	info        *stats.MangaInfo
+	start, last time.Time
+	lastChapter int // Suwayomi chapter ID last counted
+}
+
+func (r *mangaReading) activity(ch *suwayomiChapterNode, al *anilistMangaLite) {
+	now := time.Now()
+	if r.info != nil && r.info.MangaID != ch.Manga.ID {
+		r.end("switched")
+	}
+	if r.info == nil {
+		r.info = &stats.MangaInfo{MangaID: ch.Manga.ID, Title: strings.TrimSpace(ch.Manga.Title), Status: ch.Manga.Status}
+		r.start = now
+		r.lastChapter = 0
+	}
+	if al != nil {
+		r.info.AniID = al.ID
+		r.info.Title = bestMangaTitle(al, r.info.Title)
+	}
+	r.last = now
+	if ch.ID != r.lastChapter {
+		r.lastChapter = ch.ID
+		r.info.Chapters++
+		statsRecord(stats.Event{Kind: stats.KindMangaChapter, Manga: &stats.MangaInfo{
+			MangaID: ch.Manga.ID, AniID: r.info.AniID, Title: r.info.Title, Chapter: ch.ChapterNumber, Status: ch.Manga.Status,
+		}})
+	}
+	snap := *r.info
+	snap.Start = r.start.UnixMilli()
+	snap.ActiveSec = r.last.Sub(r.start).Seconds()
+	statsDB.SetLiveManga(&snap)
+}
+
+func (r *mangaReading) end(reason string) {
+	if r.info == nil {
+		return
+	}
+	m := *r.info
+	m.Start = r.start.UnixMilli()
+	m.ActiveSec = r.last.Sub(r.start).Seconds()
+	r.info = nil
+	statsDB.SetLiveManga(nil)
+	statsRecord(stats.Event{Kind: stats.KindMangaSession, T: r.last.UnixMilli(), Manga: &m})
+}
+
+// readRecently reports whether Suwayomi's lastReadAt (epoch seconds or
+// milliseconds, as a string) is within d of now.
+func readRecently(lastReadAt string, d time.Duration) bool {
+	n, err := strconv.ParseInt(strings.TrimSpace(lastReadAt), 10, 64)
+	if err != nil || n <= 0 {
+		return false
+	}
+	if n < 1e12 {
+		n *= 1000
+	}
+	return time.Since(time.UnixMilli(n)) < d
 }

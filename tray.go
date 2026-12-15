@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"koushin/internal/stats"
 	"os"
 	"os/signal"
 	"strings"
@@ -109,15 +110,32 @@ func clearTrackingState() {
 	setCorrectionMenuActive(false)
 }
 
+var tooltip struct {
+	sync.Mutex
+	text string
+}
+
+// setTooltip changes the tray tooltip only when the text actually changes
+// (the playback loop refreshes it on every poll).
+func setTooltip(text string) {
+	tooltip.Lock()
+	defer tooltip.Unlock()
+	if text == tooltip.text {
+		return
+	}
+	tooltip.text = text
+	systray.SetTooltip(text)
+}
+
 func traySetIdle() {
-	systray.SetTooltip(trayTitleBase)
+	setTooltip(trayTitleBase)
 }
 
 func traySetWatching(name, ep string, percent int, totalEps int) {
 	name = strings.TrimSpace(name)
 	ep = strings.TrimSpace(ep)
 	if name == "" {
-		systray.SetTooltip(trayTitleBase)
+		setTooltip(trayTitleBase)
 		return
 	}
 
@@ -133,7 +151,7 @@ func traySetWatching(name, ep string, percent int, totalEps int) {
 	if percent >= 0 {
 		pctPart = fmt.Sprintf(" · %d%%", percent)
 	}
-	systray.SetTooltip(name + epPart + pctPart)
+	setTooltip(name + epPart + pctPart)
 }
 
 func traySetResolving(name, ep string, wait time.Duration, attempt int) {
@@ -142,7 +160,7 @@ func traySetResolving(name, ep string, wait time.Duration, attempt int) {
 	if ep = strings.TrimSpace(ep); ep != "" {
 		epPart = " · Ep " + ep + "/??"
 	}
-	systray.SetTooltip(fmt.Sprintf("%s%s · AniList rate limited, retrying in %ds (try %d)", base, epPart, int(wait.Seconds()), attempt))
+	setTooltip(fmt.Sprintf("%s%s · AniList rate limited, retrying in %ds (try %d)", base, epPart, int(wait.Seconds()), attempt))
 }
 
 func loginInProgress() bool {
@@ -204,6 +222,10 @@ func onAniListClicked(ctx context.Context) {
 	signedIn := store.AccessToken != ""
 	store.mu.RUnlock()
 	if signedIn {
+		store.mu.RLock()
+		uid := store.UserID
+		store.mu.RUnlock()
+		statsAniList(stats.KindAniListLogout, stats.AniListInfo{UserID: uid})
 		store.ClearAniList()
 		refreshAuthMenu()
 		return
@@ -234,6 +256,12 @@ func onAniListClicked(ctx context.Context) {
 			logAppend("AniList login failed: ", err.Error())
 		}
 		store.Load()
+		if err == nil {
+			store.mu.RLock()
+			uid := store.UserID
+			store.mu.RUnlock()
+			statsAniList(stats.KindAniListLogin, stats.AniListInfo{UserID: uid})
+		}
 		refreshAuthMenu()
 	}()
 }
@@ -257,7 +285,9 @@ func onCorrectAnimeClicked() {
 	}
 
 	go func() {
+		statsFeature("select-anime")
 		err := startAniListSelector(sel, loadConfig().UserAgent, func(id int) {
+			statsAniList(stats.KindAniListFix, stats.AniListInfo{FromID: sel.CurrentID, AniID: id, Title: sel.Query})
 			overrides.Set(seriesKey, id)
 			select {
 			case resolveCh <- resolveRequest{SeriesKey: seriesKey, MediaID: id}:
@@ -272,7 +302,7 @@ func onCorrectAnimeClicked() {
 
 func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	setTrayIcon()
-	systray.SetTooltip(trayTitleBase)
+	setTooltip(trayTitleBase)
 
 	store.mu.RLock()
 	rpcOn, showAni, trackOn := store.DiscordRPC, store.ShowAniProfile, store.AniListTracking
@@ -313,15 +343,17 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	if instanceListener != nil {
 		go serveInstanceMessages(ctx, instanceListener)
 	}
-	if len(os.Args) > 1 {
-		go handleDeepLink(ctx, os.Args[1])
+	if startupLink != "" {
+		go handleDeepLink(ctx, startupLink)
 	}
 
 	go func() {
 		for {
 			select {
 			case <-menuDiscordRPC.ClickedCh:
-				if !store.toggle(&store.DiscordRPC) {
+				rpcOn := store.toggle(&store.DiscordRPC)
+				statsSetting("discord_rpc", rpcOn)
+				if !rpcOn {
 					// Clear the activity right away instead of waiting for the next tick.
 					go func() {
 						appID := loadConfig().DiscordAppID
@@ -337,7 +369,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 				allowed := store.AccessToken != "" && store.DiscordRPC
 				store.mu.RUnlock()
 				if allowed {
-					store.toggle(&store.ShowAniProfile)
+					statsSetting("show_profile", store.toggle(&store.ShowAniProfile))
 				}
 				refreshAuthMenu()
 
@@ -348,19 +380,20 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 				onCorrectAnimeClicked()
 
 			case <-menuAniListTrack.ClickedCh:
-				store.toggle(&store.AniListTracking)
+				statsSetting("anilist_tracking", store.toggle(&store.AniListTracking))
 				refreshAuthMenu()
 
 			case <-menuFillerWarn.ClickedCh:
-				store.toggle(&store.WarnFiller)
+				statsSetting("warn_filler", store.toggle(&store.WarnFiller))
 				refreshAuthMenu()
 
 			case <-menuSuwayomi.ClickedCh:
-				store.toggle(&store.SuwayomiEnabled)
+				statsSetting("suwayomi", store.toggle(&store.SuwayomiEnabled))
 				refreshAuthMenu()
 
 			case <-menuRunOnStartup.ClickedCh:
 				on := store.toggle(&store.RunOnStartup)
+				statsSetting("run_on_startup", on)
 				setChecked(menuRunOnStartup, on)
 				if err := setWindowsRunOnStartup(on); err != nil {
 					logAppend("startup: failed to update HKCU Run entry: ", err.Error())
@@ -404,10 +437,12 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 
 func runWithTray(mainfn func(context.Context), onExit func()) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	mainDone := make(chan struct{})
 	systray.Run(func() {
 		onReadyTray(ctx, cancel)
 
 		go func() {
+			defer close(mainDone)
 			defer cancel()
 			mainfn(ctx)
 		}()
@@ -417,6 +452,12 @@ func runWithTray(mainfn func(context.Context), onExit func()) {
 			systray.Quit()
 		}()
 	}, func() {
+		// Let the playback loop finish (it records the last session), but
+		// never hold up quitting for long.
+		select {
+		case <-mainDone:
+		case <-time.After(3 * time.Second):
+		}
 		if onExit != nil {
 			onExit()
 		}

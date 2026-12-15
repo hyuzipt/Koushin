@@ -50,6 +50,50 @@ type discordManager struct {
 	mu          sync.Mutex
 	ipc         *discordIPC
 	lastAttempt time.Time
+
+	// The last activity sent, to skip identical updates (the playback loop
+	// refreshes every poll, but Discord only needs to hear about changes).
+	sentFP   string
+	sentTS   [2]int64
+	sentAt   time.Time
+	sentSame bool // sentFP/sentTS are valid for the current connection
+}
+
+// discordResendEvery re-sends an unchanged activity now and then, so a
+// Discord restart is noticed and the status comes back.
+const discordResendEvery = 15 * time.Second
+
+// activityFingerprint describes an activity without its timestamps, plus the
+// timestamps separately (they drift slightly on every poll).
+func activityFingerprint(activity map[string]any) (string, [2]int64) {
+	if activity == nil {
+		return "null", [2]int64{}
+	}
+	var ts [2]int64
+	rest := make(map[string]any, len(activity))
+	for k, v := range activity {
+		if k == "timestamps" {
+			if m, ok := v.(map[string]any); ok {
+				start, ok1 := m["start"].(int64)
+				end, ok2 := m["end"].(int64)
+				if (ok1 || m["start"] == nil) && (ok2 || m["end"] == nil) && len(m) <= 2 {
+					ts[0], ts[1] = start, end
+					continue
+				}
+			}
+			// Unexpected shape: compare it exactly instead.
+		}
+		rest[k] = v
+	}
+	b, _ := json.Marshal(rest)
+	return string(b), ts
+}
+
+func absInt64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func (m *discordManager) ensureConnected(appID string) {
@@ -93,11 +137,26 @@ func (m *discordManager) setActivity(appID string, activity map[string]any) {
 		return
 	}
 
+	fp, ts := activityFingerprint(activity)
 	m.mu.Lock()
 	ipc := m.ipc
+	if ipc != nil && m.sentSame && fp == m.sentFP &&
+		absInt64(ts[0]-m.sentTS[0]) <= 2 && absInt64(ts[1]-m.sentTS[1]) <= 2 &&
+		time.Since(m.sentAt) < discordResendEvery {
+		m.mu.Unlock()
+		return // nothing changed
+	}
 	m.mu.Unlock()
+	remember := func(conn *discordIPC) {
+		m.mu.Lock()
+		if m.ipc == conn {
+			m.sentFP, m.sentTS, m.sentAt, m.sentSame = fp, ts, time.Now(), true
+		}
+		m.mu.Unlock()
+	}
 	if ipc != nil {
 		if err := ipc.setActivity(appID, activity); err == nil {
+			remember(ipc)
 			return
 		}
 		m.mu.Lock()
@@ -120,7 +179,9 @@ func (m *discordManager) setActivity(appID string, activity map[string]any) {
 			}
 			m.mu.Unlock()
 			_ = ipc.close()
+			return
 		}
+		remember(ipc)
 	}
 }
 
@@ -130,6 +191,7 @@ func (m *discordManager) close(appID string) {
 	m.mu.Lock()
 	ipc := m.ipc
 	m.ipc = nil
+	m.sentSame = false
 	m.mu.Unlock()
 	if ipc != nil {
 		_ = ipc.setActivity(appID, nil)

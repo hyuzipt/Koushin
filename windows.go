@@ -17,6 +17,9 @@ const windowsRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 const windowsRunValueName = "Koushin"
 
+// autostartFlag marks launches from "Run on Windows startup" (for statistics).
+const autostartFlag = "--autostart"
+
 func setWindowsRunOnStartup(enabled bool) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKeyPath, registry.SET_VALUE)
 	if err != nil {
@@ -40,7 +43,7 @@ func setWindowsRunOnStartup(enabled bool) error {
 	if err != nil {
 		return err
 	}
-	cmd := "\"" + exe + "\""
+	cmd := "\"" + exe + "\" " + autostartFlag
 	return k.SetStringValue(windowsRunValueName, cmd)
 }
 

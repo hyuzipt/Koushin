@@ -50,6 +50,8 @@ Watching with friends while one person screenshares on Discord? Koushin can keep
 2. **Friends:** click the link (it opens Koushin), or use **Watch party → Join a watch party…** and type the room code.
 3. While the host plays anime in mpv, everyone's Discord status shows it, just like their own. Tick **Also update my AniList** when joining to have your progress update whenever the host finishes an episode.
 
+If you're signed in to AniList, Koushin shares your AniList name with the people in the party. It's only used for Koushin's private statistics and your yearly Wrapped (like who you watch with most). Untick **Share my AniList name with the party** on the join page to turn it off. Hosting uses the same choice.
+
 Everyone connects out to a small relay server, so nobody needs to forward ports or change router settings. The room closes when the host ends it, or 10 minutes after the host goes offline.
 
 <details>
@@ -91,6 +93,8 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 
 Settings, your AniList token, manual matches and `koushin.log` are stored in `%AppData%\Koushin`.
 
+Koushin also keeps private, encrypted statistics about your watching in that folder, as groundwork for a future yearly recap. They never leave your computer: no analytics, no cloud, no extra requests.
+
 </details>
 
 <details>
@@ -107,6 +111,8 @@ go build -trimpath -ldflags="-s -w -H=windowsgui" -o Koushin.exe
 ```
 
 From macOS or Linux, cross-compile by prefixing the build with `GOOS=windows GOARCH=amd64`.
+
+Builds made this way have statistics switched off; everything else works the same. Official releases are built with `.\build.ps1`, which adds the private statistics key (see [internal/stats/README.md](internal/stats/README.md)).
 
 Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `config.go`.
 

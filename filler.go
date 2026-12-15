@@ -360,3 +360,16 @@ func markFillerWarned(aniID, ep int) bool {
 	fillerWarned.set[key] = true
 	return true
 }
+
+// fillerKnown reports whether an episode is filler, using only data already
+// looked up for filler warnings (nil if unknown). It never goes online.
+func fillerKnown(aniID, ep int) *bool {
+	fillerCache.mu.Lock()
+	defer fillerCache.mu.Unlock()
+	fi := fillerCache.byAniID[aniID]
+	if fi == nil || fi.FillerEps == nil {
+		return nil
+	}
+	v := fi.FillerEps[ep]
+	return &v
+}

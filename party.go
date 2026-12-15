@@ -221,6 +221,15 @@ type partyHandlers struct {
 	OnCount     func(viewers int) // host: number of viewers
 	OnConnected func(connected bool)
 	OnEnded     func(reason string) // the party is over; the connection has stopped
+	OnPeople    func([]partyPerson) // AniList accounts shared by people in the room (you included)
+}
+
+// partyPerson is the AniList account a participant chose to share. It's used
+// only for statistics (who you watch with).
+type partyPerson struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Host bool   `json:"host,omitempty"`
 }
 
 type partyMsg struct {
@@ -236,6 +245,7 @@ type partyConn struct {
 	relay, code, token, ua string
 	role                   partyRole
 	h                      partyHandlers
+	me                     []byte // our "me" message, re-sent on every connection (nil: not sharing)
 
 	out    chan []byte
 	cancel context.CancelFunc
@@ -249,13 +259,17 @@ type partyConn struct {
 // dialParty connects to a room. The first connection attempt happens before
 // it returns, so a wrong code or a full room is reported straight away;
 // after that, dropped connections are retried in the background.
-func dialParty(parent context.Context, relay, code string, role partyRole, token, ua string, h partyHandlers) (*partyConn, error) {
+// me is the AniList account to share with the room, or nil.
+func dialParty(parent context.Context, relay, code string, role partyRole, token, ua string, me *partyPerson, h partyHandlers) (*partyConn, error) {
 	ctx, cancel := context.WithCancel(parent)
 	c := &partyConn{
 		relay: relay, code: code, token: token, ua: ua, role: role, h: h,
 		out:    make(chan []byte, 32),
 		cancel: cancel,
 		done:   make(chan struct{}),
+	}
+	if me != nil {
+		c.me, _ = json.Marshal(map[string]any{"t": "me", "d": partyPerson{ID: me.ID, Name: me.Name}})
 	}
 	dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
 	ws, err := c.connect(dctx)
@@ -358,6 +372,12 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 	defer cancel()
 	defer ws.CloseNow()
 
+	// Say who we are (if sharing), on every connection: the relay forgets
+	// it when a connection drops.
+	if c.me != nil {
+		_ = ws.Write(sctx, websocket.MessageText, c.me)
+	}
+
 	// After a reconnect, give viewers the host's current state again.
 	if c.role == partyRoleHost {
 		c.mu.Lock()
@@ -449,6 +469,11 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 		case "host":
 			if c.h.OnHost != nil {
 				c.h.OnHost(m.Online)
+			}
+		case "people":
+			var people []partyPerson
+			if c.h.OnPeople != nil && json.Unmarshal(m.D, &people) == nil {
+				c.h.OnPeople(people)
 			}
 		case "ended":
 			return errPartyEnded{reason: "The host ended the watch party."}

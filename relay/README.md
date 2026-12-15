@@ -29,6 +29,7 @@ To update the relay later, run `npx wrangler deploy` again from this folder. Roo
 
 - `POST /api/rooms` creates a room and returns its code (like `TKDE-4829`) and a secret host token.
 - `GET /api/rooms/<code>/ws?role=host|viewer` is the WebSocket for a room. Only the holder of the host token can send updates.
+- Anyone in a room may send `{"t":"me","d":{"id":<AniList user ID>,"name":"<AniList name>"}}` if they chose to share their AniList account. The relay keeps it only on that open connection (never in storage) and sends everyone the current list as `{"t":"people","d":[…]}`.
 - `GET /join/<code>` is the invite page. It opens `koushin://join/<code>`, which Koushin registers on Windows.
 
 Each room is one Durable Object. Rooms hibernate when idle, so they cost nothing while waiting.

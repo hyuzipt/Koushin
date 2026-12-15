@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"koushin/internal/stats"
 
 	"github.com/5rahim/habari"
 	"github.com/natefinch/npipe"
@@ -69,9 +72,10 @@ type playbackSnapshot struct {
 func main() {
 	// Single-instance guard: a second copy hands its invite link (if any) to
 	// the running one and exits.
+	autostart, link := parseArgs(os.Args[1:])
 	ln, err := net.Listen("tcp", instanceAddr)
 	if err != nil {
-		forwardToRunningInstance(os.Args[1:])
+		forwardToRunningInstance(link)
 		return
 	}
 	defer ln.Close()
@@ -102,24 +106,55 @@ func main() {
 	}
 
 	overrides.Load()
-	runWithTray(func(ctx context.Context) { run(ctx, cfg) }, nil)
+	rotateLog()
+	initStats(firstRun, autostart)
+	startupLink = link
+	runWithTray(func(ctx context.Context) { run(ctx, cfg) }, func() {
+		partyShutdown()
+		closeStats()
+	})
+}
+
+// startupLink is a koushin:// invite link Koushin was started with, if any.
+var startupLink string
+
+// parseArgs separates Koushin's own flags from an invite link argument.
+func parseArgs(args []string) (autostart bool, link string) {
+	for _, a := range args {
+		switch {
+		case a == autostartFlag:
+			autostart = true
+		case strings.HasPrefix(a, "--"):
+		case link == "":
+			link = a
+		}
+	}
+	return autostart, link
 }
 
 func run(ctx context.Context, cfg Config) {
 	mgr := &discordManager{}
 	defer mgr.close(cfg.DiscordAppID)
-	go runSuwayomiRPC(ctx, cfg)
+	var suwayomi sync.WaitGroup
+	suwayomi.Add(1)
+	go func() {
+		defer suwayomi.Done()
+		runSuwayomiRPC(ctx, cfg)
+	}()
+	defer suwayomi.Wait() // so its last reading session is recorded before exit
 
 	if !discordRPCEnabled() {
 		discordApplyActivity(cfg.DiscordAppID, mgr, nil)
 	}
 
+	defer statsViewerEnd("app-exit")
 	for ctx.Err() == nil {
 		if partyViewing() {
 			partyApplyViewerPresence(cfg, mgr)
 			sleepCtx(ctx, 500*time.Millisecond)
 			continue
 		}
+		statsViewerEnd("party-left")
 		conn, err := npipe.DialTimeout(cfg.MpvPipe, 2*time.Second)
 		if err != nil {
 			discordApplyActivity(cfg.DiscordAppID, mgr, nil)
@@ -147,17 +182,20 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 // resolveAniList finds the AniList entry for a file, honouring a manual
 // override for the series. Rate-limit errors are returned as-is so the
 // caller can back off and retry.
-func resolveAniList(ctx context.Context, seriesKey, title string, wantYear, wantSeason int, ua string) (name, cover string, id, totalEps int, err error) {
+// method reports how the match was made: "manual" (a saved "Select correct
+// anime" choice) or "auto".
+func resolveAniList(ctx context.Context, seriesKey, title string, wantYear, wantSeason int, ua string) (name, cover string, id, totalEps int, method string, err error) {
 	if mid := overrides.Get(seriesKey); mid > 0 {
 		m, err := getAniListMediaByID(ctx, mid, ua)
 		if err == nil {
-			return mediaLiteTitle(m), m.CoverImage.Large, m.ID, m.Episodes, nil
+			return mediaLiteTitle(m), m.CoverImage.Large, m.ID, m.Episodes, "manual", nil
 		}
 		if errors.Is(err, errAniListRateLimited) {
-			return "", "", 0, 0, err
+			return "", "", 0, 0, "manual", err
 		}
 	}
-	return findAniList(ctx, title, wantYear, wantSeason, ua)
+	name, cover, id, totalEps, err = findAniList(ctx, title, wantYear, wantSeason, ua)
+	return name, cover, id, totalEps, "auto", err
 }
 
 // warnIfFiller shows a one-time message box if the episode is listed as
@@ -175,6 +213,7 @@ func warnIfFiller(aid int, aname string, epNum int, titles []string) {
 		return
 	}
 	if fi.FillerEps[epNum] {
+		statsAniList(stats.KindFillerWarning, stats.AniListInfo{AniID: aid, Title: aname, Episode: epNum})
 		msg := fmt.Sprintf("You are watching a filler episode:\n\n%s - episode %d\n\n(From animefillerlist.com)", aname, epNum)
 		messageBox("Koushin: Filler episode", msg, mbOK|mbIconInfo)
 	}
@@ -186,9 +225,14 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 	cache := &presenceCache{}
 	smooth := &progSmooth{}
 	mpvTicker := time.NewTicker(cfg.PollInterval)
-	uiTicker := time.NewTicker(time.Second)
 	defer mpvTicker.Stop()
-	defer uiTicker.Stop()
+	// Between-poll refreshes are only needed with slow polling (POLL_MS > 1000).
+	var uiTick <-chan time.Time
+	if cfg.PollInterval > time.Second {
+		uiTicker := time.NewTicker(time.Second)
+		defer uiTicker.Stop()
+		uiTick = uiTicker.C
+	}
 
 	var (
 		currentFileKey  string
@@ -198,6 +242,23 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		reported        = make(map[string]bool) // "aniID:episode" already synced
 	)
 	clearTrackingState()
+
+	// Statistics: one tracker follows playback from the same mpv polls.
+	tracker := &stats.Tracker{MaxGap: max(2*time.Second, 2*cfg.PollInterval)}
+	var liveAt time.Time
+	connectedAt := time.Now()
+	endReason := "app-exit"
+	statsRecord(stats.Event{Kind: stats.KindMpvConnect})
+	endWatch := func(reason string) {
+		finishWatch(tracker.End(time.Now(), reason))
+		statsDB.SetLiveWatch("mpv", nil)
+	}
+	defer func() {
+		endWatch(endReason)
+		statsRecord(stats.Event{Kind: stats.KindMpvDisconnect, App: &stats.AppInfo{
+			Sec: time.Since(connectedAt).Seconds(), Reason: endReason,
+		}})
+	}()
 
 	setPresence := func(activity map[string]any) {
 		discordApplyActivity(cfg.DiscordAppID, mgr, activity)
@@ -295,13 +356,14 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		var (
 			aname, cover  string
 			aid, totalEps int
+			method        string
 			aerr          error
 		)
 		const maxWait = 60 * time.Second
 		wait, totalWait := 5*time.Second, time.Duration(0)
 		for attempt := 1; ; attempt++ {
 			qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			aname, cover, aid, totalEps, aerr = resolveAniList(qctx, seriesKey, title, wantYear, wantSeason, cfg.UserAgent)
+			aname, cover, aid, totalEps, method, aerr = resolveAniList(qctx, seriesKey, title, wantYear, wantSeason, cfg.UserAgent)
 			cancel()
 
 			if aerr == nil || !errors.Is(aerr, errAniListRateLimited) || totalWait >= maxWait || ctx.Err() != nil {
@@ -316,12 +378,28 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		if aerr != nil {
 			logAppend("AniList lookup failed: ", aerr.Error())
 			aname, cover, aid, totalEps = title, "", 0, 0
+			method = "failed"
 		}
 		if strings.TrimSpace(ep) == "" && totalEps == 1 {
 			ep = "1"
 		}
+		statsAniList(stats.KindAniListMatch, stats.AniListInfo{
+			AniID: aid, Title: firstNonEmpty(aname, title), Method: method,
+			Error: errorClass(aerr), WaitSec: totalWait.Seconds(),
+		})
 
 		rewatch := anilistIsRewatching(ctx, aid)
+		source := "local"
+		if strings.Contains(st.Path, "://") {
+			source = "stream"
+		}
+		tracker.SetMeta(key, stats.Meta{
+			AniID: aid, Title: aname, ParsedTitle: title, Episode: ep, EpTitle: md.EpisodeTitle,
+			TotalEps: totalEps, Season: wantSeason, Year: wantYear,
+			Group: md.ReleaseGroup, Resolution: md.VideoResolution,
+			FileName: filepath.Base(firstNonEmpty(st.FileName, st.MediaTitle)), Source: source,
+			Resolved: method, Rewatch: rewatch,
+		})
 		cache.mu.Lock()
 		cache.lastAni = aname
 		cache.lastEp = ep
@@ -374,9 +452,13 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		store.mu.RUnlock()
 		c, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
-		if err := syncAniListProgress(c, tok, uid, aid, epNum, totalEps); err != nil {
+		res, err := syncAniListProgressInfo(c, tok, uid, aid, epNum, totalEps)
+		if err != nil {
 			logAppend("AniList sync error: ", err.Error())
+		} else {
+			tracker.MarkSynced()
 		}
+		statsAniList(stats.KindAniListSync, res.statsInfo(uid, aid, epNum, totalEps, "auto", err))
 	}
 
 	for {
@@ -397,18 +479,21 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 				partyApplyViewerPresence(cfg, mgr)
 				continue
 			}
+			statsViewerEnd("party-left")
 			st, err := mpv.state()
 			if err != nil {
 				partyPublishIdle()
 				stopPlayback()
 				switch {
 				case errors.Is(err, errMpvNoFile) && mpv.alive():
+					endWatch("idle")
 					continue // mpv is open but idle
 				case errors.Is(err, errMpvNoFile), isPipeGone(err):
 					logAppend("mpv: connection closed, reconnecting")
 				default:
 					logAppend("mpv: ", err.Error())
 				}
+				endReason = "mpv-closed"
 				return
 			}
 
@@ -420,10 +505,21 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			lastMpvUpdateAt = time.Now()
 
 			key := firstNonEmpty(st.FileName, st.MediaTitle)
+			// mpv's idle screen reports its own name as the title.
+			lowerKey := strings.ToLower(strings.TrimSpace(key))
+			idleScreen := lowerKey == "mpv" || strings.HasPrefix(lowerKey, "mpv v")
+			if key != "" && !idleScreen {
+				now := time.Now()
+				finishWatch(tracker.Observe(stats.Obs{Now: now, Key: key, Pos: st.TimePos, Dur: st.Duration, Speed: st.Speed, Paused: st.Pause}))
+				tracker.SetContext(currentPartyRole(), discordRPCEnabled())
+				if now.Sub(liveAt) >= statsLiveEvery {
+					liveAt = now
+					statsDB.SetLiveWatch("mpv", tracker.Live())
+				}
+			}
 			if key != "" && key != currentFileKey {
-				// mpv's idle screen reports its own name as the title.
-				lowerKey := strings.ToLower(strings.TrimSpace(key))
-				if lowerKey == "mpv" || strings.HasPrefix(lowerKey, "mpv v") {
+				if idleScreen {
+					endWatch("idle")
 					stopPlayback()
 					continue
 				}
@@ -439,7 +535,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			pushEstimated()
 			publishHostState()
 
-		case <-uiTicker.C:
+		case <-uiTick:
 			if partyViewing() {
 				partyApplyViewerPresence(cfg, mgr)
 				continue

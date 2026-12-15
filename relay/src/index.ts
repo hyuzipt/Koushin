@@ -97,6 +97,19 @@ async function createRoom(env: Env): Promise<Response> {
 
 type Role = "host" | "viewer";
 
+/** The AniList account a participant chose to share (for their statistics). */
+type Person = { id: number; name: string };
+
+/** Accepts only a plausible AniList user ID and name. */
+function cleanPerson(d: unknown): Person | null {
+  if (!d || typeof d !== "object") return null;
+  const { id, name } = d as { id?: unknown; name?: unknown };
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0 || id > 2 ** 31) return null;
+  if (typeof name !== "string") return null;
+  const clean = name.replace(/[^\p{L}\p{N}_.-]/gu, "").slice(0, 40);
+  return clean ? { id, name: clean } : null;
+}
+
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -151,13 +164,12 @@ export class Room extends DurableObject<Env> {
       server.send(msg({ t: "hello", role, hostOnline, state: hostOnline ? state ?? null : null }));
     }
     this.sendCount();
+    server.send(msg({ t: "people", d: this.people() }));
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    // Viewers only ever send keep-alive pings, which are auto-answered.
-    if (this.roleOf(ws) !== "host") return;
     if (typeof message !== "string" || message.length > MAX_MESSAGE_BYTES) return;
 
     let m: { t?: string; d?: unknown };
@@ -166,6 +178,22 @@ export class Room extends DurableObject<Env> {
     } catch {
       return;
     }
+
+    // Anyone may say which AniList account they are (if they chose to share
+    // it). It's kept only on the open connection, never stored, and shared
+    // with the people in the room.
+    if (m.t === "me") {
+      const p = cleanPerson(m.d);
+      const old = ws.deserializeAttachment() as Person | null;
+      if (p && (!old || old.id !== p.id || old.name !== p.name)) {
+        ws.serializeAttachment(p);
+        this.broadcastPeople();
+      }
+      return;
+    }
+
+    // Everything else is the host's.
+    if (this.roleOf(ws) !== "host") return;
 
     switch (m.t) {
       case "state":
@@ -216,6 +244,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private async afterLeave(ws: WebSocket): Promise<void> {
+    if (ws.deserializeAttachment()) this.broadcastPeople(ws);
     if (this.roleOf(ws) === "host") {
       const hostLeft = !this.ctx.getWebSockets("host").some((s) => s !== ws);
       if (hostLeft && (await this.ctx.storage.get("host"))) {
@@ -242,6 +271,30 @@ export class Room extends DurableObject<Env> {
         s.send(payload);
       } catch {
         // the socket is closing; webSocketClose will clean up
+      }
+    }
+  }
+
+  /** The AniList accounts shared by the people connected right now. */
+  private people(except?: WebSocket): (Person & { host?: boolean })[] {
+    const out: (Person & { host?: boolean })[] = [];
+    for (const s of this.ctx.getWebSockets()) {
+      if (s === except) continue;
+      const p = s.deserializeAttachment() as Person | null;
+      if (p) out.push(this.roleOf(s) === "host" ? { ...p, host: true } : p);
+    }
+    return out;
+  }
+
+  /** Sends everyone the list of shared AniList accounts. */
+  private broadcastPeople(except?: WebSocket): void {
+    const payload = msg({ t: "people", d: this.people(except) });
+    for (const s of this.ctx.getWebSockets()) {
+      if (s === except) continue;
+      try {
+        s.send(payload);
+      } catch {
+        // closing
       }
     }
   }

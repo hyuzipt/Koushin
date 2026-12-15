@@ -39,6 +39,7 @@
   }
   #code:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
   .check { display: flex; gap: 10px; align-items: flex-start; margin: 18px 0 4px; cursor: pointer; }
+  .check + .check { margin-top: 12px; }
   .check input { margin-top: 3px; accent-color: var(--accent); width: 16px; height: 16px; }
   .check small { display: block; color: var(--muted); }
   .check.disabled { opacity: .6; cursor: default; }
@@ -68,6 +69,12 @@
     <input type="checkbox" id="sync">
     <span><span id="syncLabel">Also update my AniList</span>
       <small id="syncHint">Your progress updates when the host finishes an episode.</small></span>
+  </label>
+
+  <label class="check" id="shareWrap">
+    <input type="checkbox" id="share" checked>
+    <span><span id="shareLabel">Share my AniList name with the party</span>
+      <small id="shareHint">Only used for Koushin's statistics and your yearly Wrapped, like who you watch with most. Also used when you host.</small></span>
   </label>
 
   <button id="join" disabled>Join</button>
@@ -112,7 +119,7 @@
     join.textContent = 'Joining…';
     showError('');
     try {
-      const res = await api('/api/join', { method: 'POST', body: JSON.stringify({ code: pretty(s), syncAniList: $('sync').checked }) });
+      const res = await api('/api/join', { method: 'POST', body: JSON.stringify({ code: pretty(s), syncAniList: $('sync').checked, shareAniList: $('share').checked }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) throw new Error(data.error || 'Could not join.');
       const wrap = document.createElement('div');
@@ -139,10 +146,16 @@
       if (ctx.signedIn) {
         $('sync').checked = !!ctx.syncAniList;
         if (ctx.username) $('syncLabel').textContent = `Also update my AniList (@${ctx.username})`;
+        $('share').checked = !!ctx.shareAniList;
+        if (ctx.username) $('shareLabel').textContent = `Share my AniList name (@${ctx.username}) with the party`;
       } else {
         $('sync').disabled = true;
         $('syncWrap').classList.add('disabled');
         $('syncHint').textContent = 'Sign in to AniList from the Koushin tray menu to use this.';
+        $('share').checked = false;
+        $('share').disabled = true;
+        $('shareWrap').classList.add('disabled');
+        $('shareHint').textContent = 'Sign in to AniList from the Koushin tray menu to use this.';
       }
       if (!ctx.configured) { showError("Watch parties aren't set up in this build of Koushin yet."); join.disabled = true; code.disabled = true; }
       else if (ctx.hosting) { showError("You're hosting a watch party right now. End it from the tray menu before joining another."); join.disabled = true; }

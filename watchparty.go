@@ -16,6 +16,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"koushin/internal/stats"
 	"math"
 	"net"
 	"net/http"
@@ -48,6 +49,12 @@ var party struct {
 	relay     string
 	conn      *partyConn
 	connected bool
+
+	// statistics
+	startedAt  time.Time
+	peak       int
+	reconnects int
+	dropped    bool // the connection dropped and hasn't come back yet
 
 	// host
 	pub     partyPublisher
@@ -142,10 +149,11 @@ func partyPublishSync(aniID, episode, totalEps int) {
 // Discord status (and tray tooltip).
 func partyApplyViewerPresence(cfg Config, mgr *discordManager) {
 	party.mu.Lock()
-	st, at, online, rewatch := party.state, party.stateAt, party.hostOnline, party.rewatch
+	st, at, online, rewatch, code := party.state, party.stateAt, party.hostOnline, party.rewatch, party.code
 	party.mu.Unlock()
 
 	if !online || !st.active() {
+		statsViewerEnd("party-idle")
 		discordApplyActivity(cfg.DiscordAppID, mgr, nil)
 		traySetIdle()
 		return
@@ -155,6 +163,7 @@ func partyApplyViewerPresence(cfg Config, mgr *discordManager) {
 	if !st.Paused && st.Dur > 0 && !at.IsZero() {
 		pos = min(pos+time.Since(at).Seconds(), st.Dur)
 	}
+	statsViewerObserve(st, pos, code)
 	episodeLabel := ""
 	if ep := strings.TrimSpace(st.Episode); ep != "" {
 		if st.TotalEps > 0 {
@@ -176,6 +185,27 @@ func partyApplyViewerPresence(cfg Config, mgr *discordManager) {
 // ---------------------------------------------------------------------------
 // Starting, joining and leaving
 // ---------------------------------------------------------------------------
+
+// partyMe is the AniList account to share with the room, if the user is
+// signed in and hasn't turned sharing off on the join page.
+func partyMe() *partyPerson {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+	if !store.PartyShareAniList || store.AccessToken == "" || store.UserID <= 0 || strings.TrimSpace(store.Username) == "" {
+		return nil
+	}
+	return &partyPerson{ID: store.UserID, Name: store.Username}
+}
+
+// partyPeopleHandler records who's in the room (for statistics).
+func partyPeopleHandler(gen int) func([]partyPerson) {
+	return func(people []partyPerson) {
+		store.mu.RLock()
+		self := store.UserID
+		store.mu.RUnlock()
+		partyUpdate(gen, func() { statsPartyPeople(people, self) })
+	}
+}
 
 // startHosting creates a room, connects as its host and copies the invite link.
 func startHosting(ctx context.Context) {
@@ -202,18 +232,21 @@ func startHosting(ctx context.Context) {
 	cancel()
 	if err != nil {
 		logAppend("party: create room failed: ", err.Error())
+		statsParty(stats.KindPartyFail, stats.PartyInfo{Role: "host", Reason: errorClass(err)})
 		messageBox("Koushin: Watch party", "Couldn't start a watch party:\n\n"+err.Error(), mbOK|mbIconError)
 		return
 	}
 
-	conn, err := dialParty(ctx, relay, code, partyRoleHost, token, ua, partyHandlers{
+	conn, err := dialParty(ctx, relay, code, partyRoleHost, token, ua, partyMe(), partyHandlers{
+		OnPeople: partyPeopleHandler(gen),
 		OnCount: func(n int) {
-			if partyUpdate(gen, func() { party.viewers = n }) {
+			if partyUpdate(gen, func() { party.viewers = n; party.peak = max(party.peak, n) }) {
 				refreshPartyMenu()
 			}
 		},
 		OnConnected: func(c bool) {
 			if partyUpdate(gen, func() {
+				partyNoteConnectedLocked(c)
 				party.connected = c
 				if c {
 					party.pub.reset() // the relay gets a fresh state after reconnecting
@@ -226,6 +259,7 @@ func startHosting(ctx context.Context) {
 	})
 	if err != nil {
 		logAppend("party: host connect failed: ", err.Error())
+		statsParty(stats.KindPartyFail, stats.PartyInfo{Role: "host", Reason: errorClass(err)})
 		messageBox("Koushin: Watch party", "Couldn't start a watch party:\n\n"+err.Error(), mbOK|mbIconError)
 		return
 	}
@@ -237,11 +271,13 @@ func startHosting(ctx context.Context) {
 		return
 	}
 	party.mode, party.code, party.relay, party.conn = partyModeHosting, code, relay, conn
+	party.startedAt = time.Now()
 	party.connected = true
 	party.pub.reset()
 	party.mu.Unlock()
 	refreshPartyMenu()
 	logAppend("party: hosting ", code)
+	statsParty(stats.KindPartyStart, stats.PartyInfo{Role: "host", Code: code})
 
 	link := partyInviteURL(relay, code)
 	clip := "Invite link (copied to your clipboard):"
@@ -256,7 +292,7 @@ func startHosting(ctx context.Context) {
 
 // joinParty connects to a room as a viewer. It returns once the first
 // connection succeeded (or failed), so the join page can show the result.
-func joinParty(ctx context.Context, code string, syncAniList bool) error {
+func joinParty(ctx context.Context, code string, syncAniList, shareAniList bool) error {
 	relay, err := relayURL()
 	if err != nil {
 		return err
@@ -278,6 +314,16 @@ func joinParty(ctx context.Context, code string, syncAniList bool) error {
 	party.mu.Unlock()
 	leaveParty(false) // switching rooms
 
+	// Remember the sharing choice first: it decides what we send on connect.
+	store.mu.Lock()
+	shareChanged := store.PartyShareAniList != shareAniList
+	store.PartyShareAniList = shareAniList
+	store.mu.Unlock()
+	if shareChanged {
+		store.Save()
+		statsSetting("party_share_anilist", shareAniList)
+	}
+
 	party.mu.Lock()
 	party.gen++
 	gen := party.gen
@@ -285,16 +331,17 @@ func joinParty(ctx context.Context, code string, syncAniList bool) error {
 	party.synced = map[string]bool{}
 	party.mu.Unlock()
 
-	conn, err := dialParty(ctx, relay, code, partyRoleViewer, "", loadConfig().UserAgent, partyHandlers{
-		OnState: func(s partyState) { partyGotState(gen, s) },
-		OnSync:  func(s partySync) { partyGotSync(gen, s) },
+	conn, err := dialParty(ctx, relay, code, partyRoleViewer, "", loadConfig().UserAgent, partyMe(), partyHandlers{
+		OnPeople: partyPeopleHandler(gen),
+		OnState:  func(s partyState) { partyGotState(gen, s) },
+		OnSync:   func(s partySync) { partyGotSync(gen, s) },
 		OnHost: func(online bool) {
 			if partyUpdate(gen, func() { party.hostOnline = online }) {
 				refreshPartyMenu()
 			}
 		},
 		OnConnected: func(c bool) {
-			if partyUpdate(gen, func() { party.connected = c }) {
+			if partyUpdate(gen, func() { partyNoteConnectedLocked(c); party.connected = c }) {
 				refreshPartyMenu()
 			}
 		},
@@ -303,6 +350,7 @@ func joinParty(ctx context.Context, code string, syncAniList bool) error {
 	if err != nil {
 		partyUpdate(gen, resetPartyLocked)
 		logAppend("party: join failed: ", err.Error())
+		statsParty(stats.KindPartyFail, stats.PartyInfo{Role: "viewer", Reason: errorClass(err)})
 		return err
 	}
 
@@ -313,6 +361,7 @@ func joinParty(ctx context.Context, code string, syncAniList bool) error {
 		return userError("Join cancelled.")
 	}
 	party.mode, party.code, party.relay, party.conn = partyModeViewing, code, relay, conn
+	party.startedAt = time.Now()
 	party.connected = true
 	party.mu.Unlock()
 
@@ -323,7 +372,16 @@ func joinParty(ctx context.Context, code string, syncAniList bool) error {
 
 	refreshPartyMenu()
 	logAppend("party: joined ", code)
+	statsParty(stats.KindPartyStart, stats.PartyInfo{Role: "viewer", Code: code})
 	return nil
+}
+
+// partyShutdown leaves or ends any watch party as Koushin quits.
+func partyShutdown() {
+	party.mu.Lock()
+	hosting := party.mode == partyModeHosting
+	party.mu.Unlock()
+	leaveParty(hosting)
 }
 
 // leaveParty leaves (or, for the host, ends) the current watch party.
@@ -331,6 +389,11 @@ func leaveParty(end bool) {
 	party.mu.Lock()
 	conn := party.conn
 	wasHost := party.mode == partyModeHosting
+	reason := "left"
+	if wasHost {
+		reason = "ended"
+	}
+	partyRecordEndLocked(reason)
 	party.gen++
 	resetPartyLocked()
 	party.mu.Unlock()
@@ -340,8 +403,38 @@ func leaveParty(end bool) {
 	refreshPartyMenu()
 }
 
+// partyRecordEndLocked records the end of the current party for statistics.
+func partyRecordEndLocked(reason string) {
+	if party.mode == partyModeOff || party.startedAt.IsZero() {
+		return
+	}
+	role := "host"
+	if party.mode == partyModeViewing {
+		role = "viewer"
+	}
+	start, now := party.startedAt.UnixMilli(), time.Now().UnixMilli()
+	people := companionsDuring(start, now)
+	statsPartyPeopleGone()
+	statsParty(stats.KindPartyEnd, stats.PartyInfo{
+		Role: role, Code: party.code, Start: start,
+		Sec: time.Since(party.startedAt).Seconds(), PeakViewers: party.peak,
+		Reconnects: party.reconnects, Reason: reason, People: people,
+	})
+}
+
+// partyNoteConnectedLocked counts reconnections for statistics.
+func partyNoteConnectedLocked(connected bool) {
+	if !connected {
+		party.dropped = true
+	} else if party.dropped {
+		party.dropped = false
+		party.reconnects++
+	}
+}
+
 func resetPartyLocked() {
 	party.mode, party.code, party.relay, party.conn = partyModeOff, "", "", nil
+	party.startedAt, party.peak, party.reconnects, party.dropped = time.Time{}, 0, 0, false
 	party.connected, party.viewers = false, 0
 	party.pub.reset()
 	party.state, party.stateAt, party.hostOnline = partyState{}, time.Time{}, false
@@ -366,6 +459,7 @@ func partyEnded(gen int, reason string) {
 		party.mu.Unlock()
 		return
 	}
+	partyRecordEndLocked("closed: " + reason)
 	party.gen++
 	resetPartyLocked()
 	party.mu.Unlock()
@@ -417,9 +511,11 @@ func partyGotSync(gen int, s partySync) {
 	go func() {
 		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := syncAniListProgress(c, tok, uid, s.AniID, s.Episode, s.TotalEps); err != nil {
+		res, err := syncAniListProgressInfo(c, tok, uid, s.AniID, s.Episode, s.TotalEps)
+		if err != nil {
 			logAppend("party: AniList sync error: ", err.Error())
 		}
+		statsAniList(stats.KindAniListSync, res.statsInfo(uid, s.AniID, s.Episode, s.TotalEps, "party", err))
 	}()
 }
 
@@ -446,6 +542,7 @@ func addPartyMenu(ctx context.Context) {
 				go startHosting(ctx)
 
 			case <-menuPartyJoin.ClickedCh:
+				statsFeature("join-page")
 				openJoinPage(ctx, "")
 
 			case <-menuPartyInvite.ClickedCh:
@@ -456,6 +553,7 @@ func addPartyMenu(ctx context.Context) {
 					continue
 				}
 				link := partyInviteURL(relay, code)
+				statsFeature("copy-invite")
 				if err := copyToClipboard(link); err != nil {
 					go messageBox("Koushin: Watch party", "Invite link:\n"+link, mbOK|mbIconInfo)
 				}
@@ -478,6 +576,7 @@ func addPartyMenu(ctx context.Context) {
 					store.PartySyncAniList = on
 					store.mu.Unlock()
 					store.Save()
+					statsSetting("party_sync_anilist", on)
 				}
 				refreshPartyMenu()
 
@@ -620,19 +719,20 @@ func openJoinPage(ctx context.Context, code string) {
 			return
 		}
 		store.mu.RLock()
-		signedIn, username, syncPref := store.AccessToken != "", store.Username, store.PartySyncAniList
+		signedIn, username, syncPref, sharePref := store.AccessToken != "", store.Username, store.PartySyncAniList, store.PartyShareAniList
 		store.mu.RUnlock()
 		party.mu.Lock()
 		hosting := party.mode == partyModeHosting
 		party.mu.Unlock()
 		_, relayErr := relayURL()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"code":        code,
-			"signedIn":    signedIn,
-			"username":    username,
-			"syncAniList": signedIn && syncPref,
-			"hosting":     hosting,
-			"configured":  relayErr == nil,
+			"code":         code,
+			"signedIn":     signedIn,
+			"username":     username,
+			"syncAniList":  signedIn && syncPref,
+			"shareAniList": signedIn && sharePref,
+			"hosting":      hosting,
+			"configured":   relayErr == nil,
 		})
 	})
 	mux.HandleFunc("/api/join", func(w http.ResponseWriter, r *http.Request) {
@@ -641,17 +741,21 @@ func openJoinPage(ctx context.Context, code string) {
 			return
 		}
 		var body struct {
-			Code        string `json:"code"`
-			SyncAniList bool   `json:"syncAniList"`
+			Code         string `json:"code"`
+			SyncAniList  bool   `json:"syncAniList"`
+			ShareAniList *bool  `json:"shareAniList"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid request."})
 			return
 		}
 		store.mu.RLock()
-		signedIn := store.AccessToken != ""
+		signedIn, share := store.AccessToken != "", store.PartyShareAniList
 		store.mu.RUnlock()
-		if err := joinParty(ctx, body.Code, body.SyncAniList && signedIn); err != nil {
+		if signedIn && body.ShareAniList != nil {
+			share = *body.ShareAniList // not signed in: the box is disabled, keep the saved choice
+		}
+		if err := joinParty(ctx, body.Code, body.SyncAniList && signedIn, share); err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"error": err.Error()})
 			return
 		}

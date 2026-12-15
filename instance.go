@@ -16,8 +16,9 @@ const instanceAddr = "127.0.0.1:45222"
 
 // forwardToRunningInstance sends the command-line argument (an invite link)
 // to the Koushin that is already running.
-func forwardToRunningInstance(args []string) {
-	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+func forwardToRunningInstance(link string) {
+	link = strings.TrimSpace(link)
+	if link == "" {
 		return
 	}
 	conn, err := net.DialTimeout("tcp", instanceAddr, 2*time.Second)
@@ -26,7 +27,7 @@ func forwardToRunningInstance(args []string) {
 	}
 	defer conn.Close()
 	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_, _ = io.WriteString(conn, "open "+strings.TrimSpace(args[0])+"\n")
+	_, _ = io.WriteString(conn, "open "+link+"\n")
 }
 
 // serveInstanceMessages handles links forwarded by later copies of Koushin.

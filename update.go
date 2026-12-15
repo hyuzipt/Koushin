@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"koushin/internal/stats"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -199,6 +200,7 @@ endlocal
 func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 	tag, url, err := fetchLatestRelease(ctx)
 	if err != nil {
+		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "failed", From: appVersion})
 		if manual {
 			messageBox("Koushin: Update check failed",
 				"Could not check for updates:\n"+err.Error(),
@@ -211,6 +213,7 @@ func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 	latest := normalizeVersion(tag)
 
 	if !isNewerVersion(cur, latest) {
+		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "current", From: cur, To: latest})
 		if manual {
 			messageBox("Koushin",
 				fmt.Sprintf("You are up to date.\nCurrent version: %s\nLatest version: %s", cur, latest),
@@ -227,8 +230,10 @@ func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 		fmt.Sprintf("A new version of Koushin is available.\n\nCurrent: %s\nLatest: %s\n\nUpdate now?", cur, latest),
 		mbYesNo|mbIconQuestion)
 	if res != idYes {
+		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "declined", From: cur, To: latest})
 		return
 	}
+	statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "available", From: cur, To: latest})
 
 	uCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -240,9 +245,14 @@ func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 		return
 	}
 
+	statsUpdate(stats.KindUpdateInstall, stats.UpdateInfo{Result: "installed", From: cur, To: latest})
+
 	messageBox("Koushin: Updating",
 		"Koushin will now close and restart with the updated version.",
 		mbOK|mbIconInfo)
 
+	// os.Exit skips the normal shutdown, so close the statistics first.
+	partyShutdown()
+	closeStats()
 	os.Exit(0)
 }

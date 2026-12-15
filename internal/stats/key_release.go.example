@@ -1,0 +1,16 @@
+//go:build release
+
+package stats
+
+// Koushin statistics key (release builds only).
+//
+// 1. Copy this file to key_release.go in the same folder. key_release.go is
+//    gitignored, so it never ends up in the public repository.
+// 2. Generate a random key ONCE (PowerShell):
+//      $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Fill($b); -join ($b | % { $_.ToString("x2") })
+// 3. Paste the 64 hex characters below, and keep a backup somewhere safe
+//    (a password manager). Losing it makes everyone's statistics unreadable.
+// 4. Build releases with: go build -tags release ...  (or use build.ps1)
+//
+// Never change this key afterwards; see the warning in key.go.
+const productionKeyHex = "PASTE-YOUR-64-HEX-CHARACTER-KEY-HERE"

@@ -23,7 +23,19 @@ type mpvClient struct {
 	conn   net.Conn
 	r      *bufio.Reader
 	nextID int64
+
+	// Properties that rarely change are re-read at most every slowEvery (or
+	// right away when the file changes), so each poll needs 3 requests
+	// instead of 7.
+	slowAt   time.Time
+	slowName string // raw "filename" the cached values belong to
+	slow     struct {
+		path, title string
+		dur, speed  float64
+	}
 }
+
+const slowEvery = time.Second
 
 func newMpvClient(conn net.Conn) *mpvClient {
 	c := &mpvClient{conn: conn, r: bufio.NewReader(conn)}
@@ -91,6 +103,7 @@ type mpvState struct {
 	Duration   float64
 	TimePos    float64
 	Pause      bool
+	Speed      float64 // playback speed (1 = normal)
 }
 
 // extractStreamFilename handles direct-streaming links (Torbox, Real-Debrid,
@@ -163,18 +176,37 @@ func (c *mpvClient) state() (mpvState, error) {
 		return f, ok
 	}
 
-	st.Path = extractStreamFilename(str("path"))
-	st.FileName = extractStreamFilename(str("filename"))
-	st.MediaTitle = str("media-title")
-	if f, ok := num("duration"); ok && f > 0 {
-		st.Duration = f
-	}
+	// Every poll: what's playing, where, and whether it's paused.
+	rawName := str("filename")
 	if f, ok := num("time-pos"); ok && f >= 0 {
 		st.TimePos = f
 	}
 	if d, err := c.command("get_property", "pause"); err == nil {
 		st.Pause, _ = d.(bool)
 	}
+
+	// Slow-changing properties: refreshed when the file changes, while the
+	// duration is still unknown, when there's no file name, or every second.
+	now := time.Now()
+	if rawName != c.slowName || rawName == "" || c.slow.dur <= 0 || now.Sub(c.slowAt) >= slowEvery {
+		c.slowName, c.slowAt = rawName, now
+		c.slow.path = str("path")
+		c.slow.title = str("media-title")
+		c.slow.dur = 0
+		if f, ok := num("duration"); ok && f > 0 {
+			c.slow.dur = f
+		}
+		c.slow.speed = 1
+		if f, ok := num("speed"); ok && f > 0 {
+			c.slow.speed = f
+		}
+	}
+	st.Path = extractStreamFilename(c.slow.path)
+	st.FileName = extractStreamFilename(rawName)
+	st.MediaTitle = c.slow.title
+	st.Duration = c.slow.dur
+	st.Speed = c.slow.speed
+
 	if st.FileName == "" && st.MediaTitle == "" {
 		return st, errMpvNoFile
 	}
