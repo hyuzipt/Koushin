@@ -326,6 +326,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 		"Show the manga you're reading in Suwayomi on Discord", store.suwayomiEnabled())
 	systray.AddSeparator()
 
+	addThemeMenu() // OP/ED of the episode playing; hidden otherwise
 	addPartyMenu(ctx)
 
 	menuRunOnStartup = systray.AddMenuItemCheckbox("Run on Windows startup",

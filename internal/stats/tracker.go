@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,11 @@ const (
 	MinSessionSec = 5.0
 	// maxRanges bounds memory for the "which parts were played" coverage map.
 	maxRanges = 128
+	// MaxSeeks is how many seeks a session keeps positions for.
+	MaxSeeks = 64
+	// MaxChapters and maxChapterTitle bound the chapter list kept per session.
+	MaxChapters     = 32
+	maxChapterTitle = 40
 )
 
 // Obs is one observation of the player, normally one mpv poll.
@@ -53,6 +59,15 @@ type Meta struct {
 	Rewatch     bool
 }
 
+// FileInfo is what the player says about the file itself. It's read once
+// per file (not on every poll).
+type FileInfo struct {
+	Chapters  []Chapter
+	AudioLang string
+	SubLang   string
+	HasSubs   bool
+}
+
 type posRange struct{ a, b float64 }
 
 type session struct {
@@ -63,6 +78,8 @@ type session struct {
 	ranges    []posRange
 	hours     map[int64]float64
 	playedAny bool
+	seeks     [MaxSeeks][3]float64 // fixed size: recording a seek never allocates
+	nSeeks    int
 }
 
 // Tracker turns player observations into WatchSessions. It is not safe for
@@ -72,10 +89,14 @@ type Tracker struct {
 	// the position can't confirm it (seeks, pauses). Defaults to 2 seconds.
 	MaxGap time.Duration
 
-	cur     *session
-	metaKey string
-	meta    Meta
-	dormant string // key whose session ended on a long pause; restarts on resume
+	cur       *session
+	metaKey   string
+	meta      Meta
+	fileKey   string
+	file      FileInfo
+	themesKey string
+	themes    []ThemeRef
+	dormant   string // key whose session ended on a long pause; restarts on resume
 }
 
 // Active reports whether a session is in progress.
@@ -116,6 +137,53 @@ func (t *Tracker) SetContext(partyRole string, rpc bool) {
 	if rpc {
 		t.cur.ws.RPC = true
 	}
+}
+
+// SetFileInfo attaches the file's chapters and track languages to the
+// session for key (now or when it starts). The slices must not be changed
+// afterwards.
+func (t *Tracker) SetFileInfo(key string, f FileInfo) {
+	f.Chapters = cleanChapters(f.Chapters)
+	t.fileKey, t.file = key, f
+	if t.cur != nil && t.cur.key == key {
+		applyFileInfo(&t.cur.ws, f)
+	}
+}
+
+// SetThemes attaches the openings/endings of the episode playing as key
+// (now or when it starts). The slice must not be changed afterwards.
+func (t *Tracker) SetThemes(key string, themes []ThemeRef) {
+	t.themesKey, t.themes = key, themes
+	if t.cur != nil && t.cur.key == key {
+		t.cur.ws.Themes = themes
+	}
+}
+
+func applyFileInfo(w *WatchSession, f FileInfo) {
+	w.Chapters, w.AudioLang, w.SubLang, w.HasSubs = f.Chapters, f.AudioLang, f.SubLang, f.HasSubs
+}
+
+// cleanChapters sorts chapters by time and bounds their number and titles.
+func cleanChapters(in []Chapter) []Chapter {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Chapter, 0, min(len(in), MaxChapters))
+	for _, c := range in {
+		if len(out) == MaxChapters {
+			break
+		}
+		if c.T < 0 || math.IsNaN(c.T) || math.IsInf(c.T, 0) {
+			continue
+		}
+		title := []rune(strings.TrimSpace(c.Title))
+		if len(title) > maxChapterTitle {
+			title = title[:maxChapterTitle]
+		}
+		out = append(out, Chapter{T: round1(c.T), Title: string(title)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out
 }
 
 func applyMeta(w *WatchSession, m Meta) {
@@ -199,6 +267,12 @@ func (t *Tracker) start(o Obs) {
 	if t.metaKey == o.Key {
 		applyMeta(&s.ws, t.meta)
 	}
+	if t.fileKey == o.Key {
+		applyFileInfo(&s.ws, t.file)
+	}
+	if t.themesKey == o.Key {
+		s.ws.Themes = t.themes
+	}
 	t.cur = s
 }
 
@@ -235,6 +309,15 @@ func buildSession(s *session, end time.Time, reason string) *WatchSession {
 	w.PlaySec, w.ContentSec, w.PausedSec = round1(w.PlaySec), round1(w.ContentSec), round1(w.PausedSec)
 	w.SeekFwdSec, w.SeekBackSec = round1(w.SeekFwdSec), round1(w.SeekBackSec)
 	w.Duration = round1(w.Duration)
+	if len(s.ranges) > 0 {
+		w.Played = make([][2]float64, 0, len(s.ranges))
+		for _, r := range s.ranges {
+			w.Played = append(w.Played, [2]float64{round1(r.a), round1(r.b)})
+		}
+	}
+	if s.nSeeks > 0 {
+		w.Seeks = append([][3]float64(nil), s.seeks[:s.nSeeks]...)
+	}
 	if len(s.hours) > 0 {
 		w.Hours = make([][2]int64, 0, len(s.hours))
 		for h, sec := range s.hours {
@@ -329,6 +412,17 @@ func (t *Tracker) step(s *session, o Obs) {
 
 func (t *Tracker) countSeek(s *session, p, o Obs, dpos, expected float64) {
 	w := &s.ws
+	if s.nSeeks < MaxSeeks {
+		// Where the jump started: the position the previous poll plus normal
+		// playback since then would have reached (capped by the target).
+		from := p.Pos
+		if dpos > 0 {
+			from = math.Min(p.Pos+expected, o.Pos)
+		}
+		at := float64(o.Now.UnixMilli()-w.Start) / 1000
+		s.seeks[s.nSeeks] = [3]float64{round1(from), round1(o.Pos), round1(math.Max(at, 0))}
+		s.nSeeks++
+	}
 	dur := math.Max(o.Dur, w.Duration)
 	if dpos > 0 {
 		w.SeeksFwd++

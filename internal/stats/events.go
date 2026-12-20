@@ -134,6 +134,45 @@ type WatchSession struct {
 	// With lists the other people in the watch party who shared their
 	// AniList account, with the part of PlaySec they were in the room for.
 	With []Companion `json:"with,omitempty"`
+
+	// Where things happened inside the episode (0.3.5+). Raw measurements,
+	// so the OP/ED classification (themes.go) can be re-run with new rules.
+
+	// Played lists the merged ranges of the media that actually played
+	// ([from, to] in seconds, sorted; up to 128), seeks excluded.
+	Played [][2]float64 `json:"played,omitempty"`
+	// Seeks lists position jumps in order: [from, to, at], positions in
+	// seconds and at = seconds of real time since the session started. At
+	// most MaxSeeks are kept; SeeksFwd/SeeksBack/Restarts count all of them.
+	Seeks [][3]float64 `json:"seeks,omitempty"`
+	// Chapters of the file, as mpv reports them (most releases have none).
+	Chapters []Chapter `json:"chapters,omitempty"`
+	// Themes are the openings/endings AnimeThemes lists for this episode,
+	// from the lookup the tray already made (never fetched for statistics).
+	Themes []ThemeRef `json:"themes,omitempty"`
+	// Audio and subtitle track languages selected when the file started, as
+	// the file tags them ("jpn", "eng"...; "" = untagged or no subtitles).
+	AudioLang string `json:"alang,omitempty"`
+	SubLang   string `json:"slang,omitempty"`
+	HasSubs   bool   `json:"subs,omitempty"` // a subtitle track was selected
+}
+
+// Chapter is one chapter mark of a file.
+type Chapter struct {
+	T     float64 `json:"t"`               // start, seconds
+	Title string  `json:"title,omitempty"` // as tagged in the file, shortened
+}
+
+// ThemeRef is an opening or ending from AnimeThemes.
+type ThemeRef struct {
+	ID     int    `json:"id"`             // AnimeThemes theme ID
+	Type   string `json:"type"`           // "OP" or "ED"
+	Slug   string `json:"slug,omitempty"` // "OP1", "ED2"...
+	Song   string `json:"song,omitempty"`
+	Artist string `json:"artist,omitempty"`
+	// Exact: AnimeThemes' episode ranges say this theme belongs to the
+	// episode. False when the ranges are missing and it only might.
+	Exact bool `json:"exact,omitempty"`
 }
 
 // WallSec is the session's real duration from start to end.

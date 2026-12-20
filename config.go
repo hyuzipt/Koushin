@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.3.4"
+const appVersion = "0.3.5"
 
 const (
 	githubOwner = "hyuzipt"

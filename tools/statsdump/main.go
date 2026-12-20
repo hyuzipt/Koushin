@@ -5,6 +5,7 @@
 //	go run -tags release ./tools/statsdump            overview + last 30 events
 //	go run -tags release ./tools/statsdump -events 100
 //	go run -tags release ./tools/statsdump -json      full summary as JSON
+//	go run -tags release ./tools/statsdump -themes    every OP/ED classification
 //
 // It isn't part of Koushin.exe.
 package main
@@ -27,6 +28,7 @@ func main() {
 	dir := flag.String("dir", defaultDir(), "statistics folder")
 	nEvents := flag.Int("events", 30, "how many recent events to list")
 	asJSON := flag.Bool("json", false, "print the full summary as JSON")
+	allThemes := flag.Bool("themes", false, "list the OP/ED classification of every episode")
 	flag.Parse()
 
 	codec, err := stats.ProductionCodec()
@@ -90,6 +92,31 @@ func main() {
 		}
 	}
 
+	var watches []*stats.WatchSession
+	for i := range all {
+		if all[i].Kind == stats.KindWatch && all[i].Watch != nil {
+			watches = append(watches, all[i].Watch)
+		}
+	}
+	themes := stats.ClassifyThemes(watches)
+	if len(themes) > 0 {
+		rel, total := stats.ThemeCoverage(themes)
+		fmt.Printf("\nOpenings & endings (AnimeThemes; skip data reliable for %d of %d):\n", rel, total)
+		for i, c := range stats.CountThemes(themes) {
+			if i == 15 {
+				break
+			}
+			fmt.Printf("  %-4s %-30s %-22s %3d episodes, %d watched, %d skipped\n", c.Theme.Slug,
+				cut(c.Theme.Song, 30), cut(c.Theme.Artist, 22), c.Episodes, c.Watched, c.Skipped)
+		}
+		if *allThemes {
+			fmt.Println()
+			for _, r := range themes {
+				fmt.Printf("  %-30s ep %-4s %-4s %-8s %-9s %s\n", cut(r.Title, 30), r.Episode, r.Theme.Slug, r.Status, r.Method, r.Confidence)
+			}
+		}
+	}
+
 	if *nEvents > 0 && len(all) > 0 {
 		fmt.Println("\nRecent events:")
 		start := max(0, len(all)-*nEvents)
@@ -107,6 +134,21 @@ func describe(e stats.Event) string {
 		s := fmt.Sprintf("%s ep %s: played %s, %.0f%% reached", w.Title, w.Episode, dur(w.PlaySec), 100*ratio(w.MaxPos, w.Duration))
 		if w.Completed {
 			s += ", completed"
+		}
+		if len(w.Seeks) > 0 {
+			s += fmt.Sprintf(", %d seeks", len(w.Seeks))
+		}
+		if len(w.Chapters) > 0 {
+			s += fmt.Sprintf(", %d chapters", len(w.Chapters))
+		}
+		for _, t := range w.Themes {
+			s += ", " + t.Slug
+			if !t.Exact {
+				s += "?"
+			}
+		}
+		if w.AudioLang != "" || w.HasSubs {
+			s += ", audio " + orDash(w.AudioLang) + " subs " + orDash(w.SubLang)
 		}
 		return s + " (" + w.EndReason + ")"
 	case e.AniList != nil:
@@ -131,6 +173,13 @@ func describe(e stats.Event) string {
 		return e.Feature
 	}
 	return ""
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 func firstNonNil(e stats.Event) any {

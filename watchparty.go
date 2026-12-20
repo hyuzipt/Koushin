@@ -147,7 +147,24 @@ func partyPublishSync(aniID, episode, totalEps int) {
 
 // partyApplyViewerPresence shows the host's anime as this viewer's normal
 // Discord status (and tray tooltip).
-func partyApplyViewerPresence(cfg Config, mgr *discordManager) {
+// viewerThemesFor is the host's episode whose OP/ED the viewer's tray shows.
+// Only used from the playback loop goroutine.
+var viewerThemesFor string
+
+// viewerThemesShowing looks up the OP/ED when the host's episode changes
+// (key "" = nothing playing).
+func viewerThemesShowing(ctx context.Context, key string, st partyState) {
+	if key == viewerThemesFor {
+		return
+	}
+	viewerThemesFor = key
+	trayThemesFor(key)
+	if key != "" && st.AniID > 0 {
+		go lookupThemes(ctx, key, st.AniID, st.Episode, st.TotalEps)
+	}
+}
+
+func partyApplyViewerPresence(ctx context.Context, cfg Config, mgr *discordManager) {
 	party.mu.Lock()
 	st, at, online, rewatch, code := party.state, party.stateAt, party.hostOnline, party.rewatch, party.code
 	party.mu.Unlock()
@@ -156,8 +173,10 @@ func partyApplyViewerPresence(cfg Config, mgr *discordManager) {
 		statsViewerEnd("party-idle")
 		discordApplyActivity(cfg.DiscordAppID, mgr, nil)
 		traySetIdle()
+		viewerThemesShowing(ctx, "", st)
 		return
 	}
+	viewerThemesShowing(ctx, viewerKey(st, code), st)
 
 	pos := st.Pos
 	if !st.Paused && st.Dur > 0 && !at.IsZero() {

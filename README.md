@@ -24,6 +24,7 @@ A small Windows tray app. You download it, run it, and forget it's there.
 - **Rewatch aware**: shows *Rewatching* when a show is already Completed or Repeating on your list
 - **Smart matching**: parses release filenames, debrid/stream links and `E00`-numbered releases. If a match is wrong, pick the right entry once and it sticks for the whole series
 - **Filler warnings**: optional heads-up from [animefillerlist.com](https://www.animefillerlist.com)
+- **Openings & endings**: the tray menu shows the OP and ED of the episode you're watching, from [AnimeThemes](https://animethemes.moe). Click one to watch it there
 - **Watch parties**: host a room and share an invite link. Friends' Discord status follows what you're watching, and their AniList can update too. No port forwarding needed
 - **Manga too**: shows what you're reading in [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)
 - **Self-updating**: a one-click update check, a startup toggle and a Start Menu shortcut
@@ -92,7 +93,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 - **"AniList rate limited" in the tray tooltip**: AniList limits how many requests apps can make. Koushin waits and retries automatically.
 - **Windows or your antivirus warns about Koushin**: Koushin isn't code-signed yet, so new versions can trigger SmartScreen ("Windows protected your PC" → **More info** → **Run anyway**) or a false antivirus detection until they build up reputation. Koushin doesn't run scripts or hidden programs, and updates are checked against the checksum GitHub publishes before they're installed. To check a download yourself, compare `Get-FileHash Koushin.exe` (PowerShell) with the SHA-256 shown next to the file on the release page, or upload it to [VirusTotal](https://www.virustotal.com). If Microsoft Defender flags it, you can report it as a false positive [here](https://www.microsoft.com/wdsi/filesubmission).
 
-Settings, your AniList token, manual matches and `koushin.log` are stored in `%AppData%\Koushin`.
+Settings, your AniList token, manual matches, the AnimeThemes cache (`animethemes.json`) and `koushin.log` are stored in `%AppData%\Koushin`.
 
 Koushin also keeps private, encrypted statistics about your watching in that folder, as groundwork for a future yearly recap. They never leave your computer: no analytics, no cloud, no extra requests.
 

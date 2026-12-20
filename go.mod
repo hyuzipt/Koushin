@@ -24,3 +24,7 @@ require (
 	golang.org/x/text v0.19.0 // indirect
 	gopkg.in/natefinch/npipe.v2 v2.0.0-20160621034901-c1b8fa8bdcce // indirect
 )
+
+// A copy of systray v1.2.2 with one small patch: separators that can be
+// hidden (systray.AddSeparatorItem). See third_party/systray/KOUSHIN.md.
+replace github.com/getlantern/systray => ./third_party/systray

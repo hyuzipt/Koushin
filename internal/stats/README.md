@@ -8,7 +8,8 @@ what it deliberately does **not** know.
 Nothing here leaves the computer: no cloud storage, no analytics services, no
 extra network requests. Statistics come only from things Koushin already does
 (polling mpv, AniList syncs it was already making, Suwayomi polling that was
-already happening for Discord).
+already happening for Discord, the AnimeThemes lookup the tray makes for the
+OP/ED menu entries).
 
 ## Layout
 
@@ -20,6 +21,7 @@ internal/stats/
   key_release.go.example   template for the private release key file
   events.go     the event schema (what is recorded)
   tracker.go    turns mpv polls into watch sessions (playing-time rules)
+  themes.go     OP/ED watched-or-skipped classification (see below)
   summary.go    aggregates (totals, per day/year/anime, records, streaks)
   journal.go    append-only monthly journals, repair of damaged files
   store.go      the actor goroutine: queue, batching, snapshots, recovery
@@ -118,6 +120,8 @@ being suspended.
 | rewatch | an episode already completed before (local) or AniList status REPEATING |
 | sitting | sessions with gaps < 30 min; marathon = 3+ completed episodes in one sitting |
 | streak day | a day with ≥ 60 s of playing time |
+| played ranges (`Played`) | the coverage ranges themselves, `[from, to]` seconds |
+| seek list (`Seeks`) | `[from, to, at]` per jump (`at` = real seconds since the session started), first 64 kept; the counters still count all |
 
 Days and hours use the local time zone stored with each event; sessions that
 cross midnight are split by hour buckets. Sessions shorter than 5 s of playing
@@ -126,6 +130,48 @@ time aren't recorded.
 Crash handling: the live session is checkpointed every 30 s into
 `session.dat`; after a crash it's recovered on the next start (losing at most
 ~30 s) and an `app.unclean` event is recorded.
+
+## Inside an episode (0.3.5+)
+
+Recorded per watch session, so a recap can tell *where* things happened:
+
+| Field | Source | Why it can't be reconstructed later |
+|-------|--------|-------------------------------------|
+| `Played`, `Seeks` | the tracker (no extra mpv requests) | positions are only known while playing |
+| `Chapters` | mpv `chapter-list`, read once per file after it loads (≤ 32, titles ≤ 40 chars) | the file is gone afterwards |
+| `AudioLang`, `SubLang`, `HasSubs` | mpv `current-tracks/...`, read once per file at the same time | sub vs dub; only the file knows. A track switched mid-episode isn't seen |
+| `Themes` | the AnimeThemes lookup the tray already made for this episode | which OP/ED an episode had (`Exact` = AnimeThemes' episode ranges place it there) |
+
+The seek list is a fixed-size array in the tracker, so recording a seek never
+allocates (verified by a test, like the normal playback path).
+
+### OP/ED: watched or skipped
+
+`ClassifyThemes` (themes.go) runs over a set of watch sessions (e.g. one year
+of `watch` events) and classifies each exact OP/ED of each watched episode.
+All sessions of an episode are combined. Nothing goes online; no audio
+analysis; no external skip-time services.
+
+| Method | Confidence | Rule |
+|--------|------------|------|
+| `chapters` | high | a chapter titled Opening/OP/Intro (or Ending/ED/Credits): ≥ 70% of it played = watched; ≤ 30% played and jumped over (or, for the ED, stopped at it) = skipped |
+| `played` | high | OP: the first 10 min (or half the episode) played without a gap = watched, wherever the OP is. ED: playback reached the last 20 s with no gap in the last 4 min (or quarter) = watched |
+| `pattern` | medium (3+ episodes), low (2) | the user's own habits in the same show: a 60–150 s jump starting at a similar position (± 45 s, length ± 30 s) in several episodes = OP/ED skipped; stopping a similar time (60–240 s, ± 20 s) before the end of several completed episodes = ED skipped. Quick seeks in a row (≤ 5 s apart) are one jump. One episode alone is never a skip |
+| (none) | – | unknown |
+
+Careful cases are covered by tests: cold opens, episode 1 without an OP,
+post-credits scenes, next-episode previews (stopping ~30 s before the end is
+not an ED skip), arrow-key seeking, one-off seeks, resumed episodes.
+
+For a recap:
+
+* Use only `Reliable()` results (high/medium) for skip statistics, and show
+  the coverage (`ThemeCoverage`: "based on 84% of your episodes").
+* "The opening that played in your episodes the most" is
+  `CountThemes(...).Episodes`: always available (counted per watched episode,
+  no classification needed). "You listened to it X times" is `Watched`.
+* Some of these are estimates: say so in one short line, somewhere
+  unobtrusive.
 
 ## Summary rebuilds
 
@@ -149,6 +195,11 @@ Never claim something Koushin didn't track:
   only exists on AniList.
 * Watching outside mpv, in another player, or on another computer.
 * Watching while Koushin wasn't running.
+* Where seeks, chapters, OP/ED and audio/subtitle languages happened: only
+  from 0.3.5 on. OP/ED only for episodes whose anime AnimeThemes knows and
+  that were looked up while playing (no network, no lookup = no themes).
+* Whether an OP/ED was really watched when there are no chapters and no
+  clear pattern (see above): those stay *unknown*.
 * Manga reading is only seen while Suwayomi tracking **and** Discord Rich
   Presence are on (that's when Koushin polls Suwayomi). Suwayomi only reports
   when a page was last read, so reading time is the window between the first

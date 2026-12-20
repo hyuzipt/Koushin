@@ -177,11 +177,12 @@ func run(ctx context.Context, cfg Config) {
 	defer statsViewerEnd("app-exit")
 	for ctx.Err() == nil {
 		if partyViewing() {
-			partyApplyViewerPresence(cfg, mgr)
+			partyApplyViewerPresence(ctx, cfg, mgr)
 			sleepCtx(ctx, 500*time.Millisecond)
 			continue
 		}
 		statsViewerEnd("party-left")
+		viewerThemesShowing(ctx, "", partyState{})
 		conn, err := npipe.DialTimeout(cfg.MpvPipe, 2*time.Second)
 		if err != nil {
 			discordApplyActivity(cfg.DiscordAppID, mgr, nil)
@@ -273,6 +274,8 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 	// Statistics: one tracker follows playback from the same mpv polls.
 	tracker := &stats.Tracker{MaxGap: max(2*time.Second, 2*cfg.PollInterval)}
 	var liveAt time.Time
+	var infoGen int      // mpv file info already given to the tracker
+	var themesSeen int64 // AnimeThemes result already given to the tracker
 	connectedAt := time.Now()
 	endReason := "app-exit"
 	statsRecord(stats.Event{Kind: stats.KindMpvConnect})
@@ -281,6 +284,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		statsDB.SetLiveWatch("mpv", nil)
 	}
 	defer func() {
+		trayClearThemes()
 		endWatch(endReason)
 		statsRecord(stats.Event{Kind: stats.KindMpvDisconnect, App: &stats.AppInfo{
 			Sec: time.Since(connectedAt).Seconds(), Reason: endReason,
@@ -298,6 +302,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 		smooth.reset()
 		cache.clear()
 		clearTrackingState()
+		trayClearThemes()
 		setPresence(nil)
 		traySetIdle()
 	}
@@ -361,6 +366,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 	// onNewFile parses the file name, resolves it on AniList and refreshes
 	// everything that depends on the current show.
 	onNewFile := func(key string, st mpvState) {
+		trayThemesFor(key) // hides the previous file's OP/ED
 		md := habari.Parse(key)
 		title, ep := pickEpisode(md, fallbackTitleFrom(st))
 		ep = applyZeroBasedEpisodeFix(firstNonEmpty(st.Path, st.FileName), key, ep)
@@ -445,6 +451,9 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 
 		traySetWatching(aname, ep, -1, totalEps)
 		reported = make(map[string]bool)
+		if aid > 0 {
+			go lookupThemes(ctx, key, aid, ep, totalEps)
+		}
 
 		if store.warnFiller() && aid > 0 {
 			if epNum, err := strconv.Atoi(strings.TrimSpace(ep)); err == nil && epNum > 0 {
@@ -503,10 +512,11 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 
 		case <-mpvTicker.C:
 			if partyViewing() {
-				partyApplyViewerPresence(cfg, mgr)
+				partyApplyViewerPresence(ctx, cfg, mgr)
 				continue
 			}
 			statsViewerEnd("party-left")
+			viewerThemesShowing(ctx, "", partyState{})
 			st, err := mpv.state()
 			if err != nil {
 				partyPublishIdle()
@@ -539,6 +549,13 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 				now := time.Now()
 				finishWatch(tracker.Observe(stats.Obs{Now: now, Key: key, Pos: st.TimePos, Dur: st.Duration, Speed: st.Speed, Paused: st.Pause}))
 				tracker.SetContext(currentPartyRole(), discordRPCEnabled())
+				if st.FileInfoGen != infoGen {
+					infoGen = st.FileInfoGen
+					tracker.SetFileInfo(key, st.FileInfo)
+				}
+				if tkey, refs, ok := takeThemes(&themesSeen); ok && tkey == key {
+					tracker.SetThemes(key, refs)
+				}
 				if now.Sub(liveAt) >= statsLiveEvery {
 					liveAt = now
 					statsDB.SetLiveWatch("mpv", tracker.Live())
@@ -564,7 +581,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 
 		case <-uiTick:
 			if partyViewing() {
-				partyApplyViewerPresence(cfg, mgr)
+				partyApplyViewerPresence(ctx, cfg, mgr)
 				continue
 			}
 			// With slow mpv polling, keep the presence ticking between polls.

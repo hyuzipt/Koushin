@@ -129,10 +129,16 @@ func currentPartyRole() string {
 // ---------------------------------------------------------------------------
 
 var (
-	viewerTracker stats.Tracker
-	viewerLiveAt  time.Time
-	viewerMetaKey string
+	viewerTracker    stats.Tracker
+	viewerLiveAt     time.Time
+	viewerMetaKey    string
+	viewerThemesSeen int64
 )
+
+// viewerKey identifies what the host is playing, for a viewer.
+func viewerKey(st partyState, code string) string {
+	return fmt.Sprintf("party:%s:%d:%s:%s", code, st.AniID, st.Anime, st.Episode)
+}
 
 // statsViewerObserve feeds the host's state into the viewer's statistics.
 func statsViewerObserve(st partyState, pos float64, code string) {
@@ -144,7 +150,7 @@ func statsViewerObserve(st partyState, pos float64, code string) {
 		statsViewerEnd("party-idle")
 		return
 	}
-	key := fmt.Sprintf("party:%s:%d:%s:%s", code, st.AniID, st.Anime, st.Episode)
+	key := viewerKey(st, code)
 	finishWatch(viewerTracker.Observe(stats.Obs{Now: now, Key: key, Pos: pos, Dur: st.Dur, Speed: 1, Paused: st.Paused}))
 	if viewerMetaKey != key {
 		viewerMetaKey = key
@@ -154,6 +160,9 @@ func statsViewerObserve(st partyState, pos float64, code string) {
 		})
 	}
 	viewerTracker.SetContext("viewer", discordRPCEnabled())
+	if tkey, refs, ok := takeThemes(&viewerThemesSeen); ok && tkey == key {
+		viewerTracker.SetThemes(key, refs)
+	}
 	if now.Sub(viewerLiveAt) >= statsLiveEvery {
 		viewerLiveAt = now
 		statsDB.SetLiveWatch("party", viewerTracker.Live())

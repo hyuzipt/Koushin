@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"koushin/internal/stats"
 )
 
 // mpvRPCDeadline bounds how long a single IPC request may take.
@@ -33,6 +35,11 @@ type mpvClient struct {
 		path, title string
 		dur, speed  float64
 	}
+
+	// Chapters and track languages, read once per file (after it loaded).
+	infoName string
+	info     stats.FileInfo
+	infoGen  int
 }
 
 const slowEvery = time.Second
@@ -104,6 +111,10 @@ type mpvState struct {
 	TimePos    float64
 	Pause      bool
 	Speed      float64 // playback speed (1 = normal)
+
+	// FileInfo changes only when FileInfoGen does (once per file).
+	FileInfo    stats.FileInfo
+	FileInfoGen int
 }
 
 // extractStreamFilename handles direct-streaming links (Torbox, Real-Debrid,
@@ -201,6 +212,14 @@ func (c *mpvClient) state() (mpvState, error) {
 			c.slow.speed = f
 		}
 	}
+	// Once per file, when it has loaded: chapters and track languages.
+	if rawName != "" && rawName != c.infoName && c.slow.dur > 0 {
+		c.infoName = rawName
+		c.info = c.fileInfo()
+		c.infoGen++
+	}
+	st.FileInfo, st.FileInfoGen = c.info, c.infoGen
+
 	st.Path = extractStreamFilename(c.slow.path)
 	st.FileName = extractStreamFilename(rawName)
 	st.MediaTitle = c.slow.title
@@ -211,6 +230,41 @@ func (c *mpvClient) state() (mpvState, error) {
 		return st, errMpvNoFile
 	}
 	return st, nil
+}
+
+// fileInfo reads the current file's chapter list and selected audio and
+// subtitle languages. Missing properties (older mpv, no chapters) are fine.
+func (c *mpvClient) fileInfo() stats.FileInfo {
+	var fi stats.FileInfo
+	if d, err := c.command("get_property", "chapter-list"); err == nil {
+		list, _ := d.([]any)
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			t, ok := m["time"].(float64)
+			if !ok {
+				continue
+			}
+			title, _ := m["title"].(string)
+			fi.Chapters = append(fi.Chapters, stats.Chapter{T: t, Title: title})
+			if len(fi.Chapters) == stats.MaxChapters {
+				break
+			}
+		}
+	}
+	lang := func(prop string) string {
+		d, err := c.command("get_property", prop)
+		if err != nil {
+			return ""
+		}
+		s, _ := d.(string)
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+	fi.AudioLang = lang("current-tracks/audio/lang")
+	if _, err := c.command("get_property", "current-tracks/sub/id"); err == nil {
+		fi.HasSubs = true
+		fi.SubLang = lang("current-tracks/sub/lang")
+	}
+	return fi
 }
 
 func isPipeGone(err error) bool {
