@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +12,7 @@ import (
 	"koushin/internal/stats"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,11 +20,16 @@ import (
 )
 
 type ghRelease struct {
-	TagName string `json:"tag_name"`
-	Assets  []struct {
-		Name               string `json:"name"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-	} `json:"assets"`
+	TagName string         `json:"tag_name"`
+	Assets  []releaseAsset `json:"assets"`
+}
+
+// releaseAsset is a file attached to a GitHub release.
+type releaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+	Digest             string `json:"digest"` // "sha256:<hex>", set by GitHub for assets
 }
 
 func normalizeVersion(s string) string {
@@ -69,7 +78,7 @@ func isNewerVersion(current, latest string) bool {
 	return false
 }
 
-func fetchLatestRelease(ctx context.Context) (tag, exeURL string, err error) {
+func fetchLatestRelease(ctx context.Context) (tag string, exe releaseAsset, err error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", githubOwner, githubRepo)
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
@@ -77,60 +86,139 @@ func fetchLatestRelease(ctx context.Context) (tag, exeURL string, err error) {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", "", err
+		return "", releaseAsset{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		return "", "", fmt.Errorf("GitHub latest release http %d: %s", resp.StatusCode, string(body))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", releaseAsset{}, fmt.Errorf("GitHub latest release http %d: %s", resp.StatusCode, string(body))
 	}
 
 	var rel ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return "", "", err
+		return "", releaseAsset{}, err
 	}
 
 	if rel.TagName == "" {
-		return "", "", errors.New("no tag_name in GitHub release")
+		return "", releaseAsset{}, errors.New("no tag_name in GitHub release")
 	}
 
-	var exe string
+	found := false
 	for _, a := range rel.Assets {
 		if strings.EqualFold(a.Name, "Koushin.exe") {
-			exe = a.BrowserDownloadURL
+			exe, found = a, true
 			break
 		}
 	}
-	if exe == "" {
+	if !found {
 		for _, a := range rel.Assets {
 			if strings.HasSuffix(strings.ToLower(a.Name), ".exe") {
-				exe = a.BrowserDownloadURL
+				exe, found = a, true
 				break
 			}
 		}
 	}
 
-	if exe == "" {
-		return "", "", errors.New("no .exe asset found in latest release")
+	if !found || exe.BrowserDownloadURL == "" {
+		return "", releaseAsset{}, errors.New("no .exe asset found in latest release")
 	}
 	return rel.TagName, exe, nil
 }
 
-func performSelfUpdate(ctx context.Context, newTag, exeURL string) error {
+// updatedFlag is passed to the new version after an update, so it waits for
+// the old one to finish closing before it starts.
+const updatedFlag = "--updated"
+
+// maxUpdateSize guards against downloading something absurd.
+const maxUpdateSize = 200 << 20
+
+// performSelfUpdate downloads and checks the new version, then swaps it in
+// place of the running exe. It returns a function that starts the new
+// version (call it right before exiting) and one that puts the old version
+// back if starting fails.
+//
+// No scripts or helper programs are involved: Windows lets a running exe be
+// renamed (just not overwritten), so the current file is renamed to
+// Koushin.exe.old and the new one takes its name. The new version deletes
+// the .old file once it's running.
+func performSelfUpdate(ctx context.Context, asset releaseAsset) (start func() error, err error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("get exe path: %w", err)
+		return nil, fmt.Errorf("get exe path: %w", err)
 	}
-	exePath, err = filepath.Abs(exePath)
-	if err != nil {
-		return fmt.Errorf("abs exe path: %w", err)
+	if exePath, err = filepath.Abs(exePath); err != nil {
+		return nil, fmt.Errorf("abs exe path: %w", err)
 	}
 	dir := filepath.Dir(exePath)
+	newPath := exePath + ".new"
+	oldPath := exePath + ".old"
 
-	newPath := filepath.Join(dir, "Koushin_new.exe")
+	if err := downloadUpdate(ctx, asset, newPath); err != nil {
+		return nil, err
+	}
 
-	req, _ := http.NewRequestWithContext(ctx, "GET", exeURL, nil)
+	// Clear an old leftover, then swap. If the leftover is still locked
+	// (e.g. being scanned), use another name; cleanup removes both.
+	if err := os.Remove(oldPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		oldPath = fmt.Sprintf("%s.old-%d", exePath, time.Now().Unix())
+	}
+	if err := os.Rename(exePath, oldPath); err != nil {
+		os.Remove(newPath)
+		return nil, fmt.Errorf("move the current version aside: %w", err)
+	}
+	if err := os.Rename(newPath, exePath); err != nil {
+		os.Remove(newPath)
+		if rerr := os.Rename(oldPath, exePath); rerr != nil {
+			logAppend("update: could not restore the previous version: ", rerr.Error())
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("the downloaded update disappeared (an antivirus may have removed it)")
+		}
+		return nil, fmt.Errorf("put the new version in place: %w", err)
+	}
+
+	rollback := func() {
+		os.Remove(exePath)
+		if err := os.Rename(oldPath, exePath); err != nil {
+			logAppend("update: could not restore the previous version: ", err.Error())
+		}
+	}
+	start = func() error {
+		cmd := exec.Command(exePath, updatedFlag)
+		cmd.Dir = dir
+		if err := cmd.Start(); err != nil {
+			rollback()
+			if errors.Is(err, os.ErrNotExist) {
+				return errors.New("the new version disappeared before it could start (an antivirus may have removed it); the current version was kept")
+			}
+			return fmt.Errorf("start the new version: %w (the current version was kept)", err)
+		}
+		_ = cmd.Process.Release()
+		return nil
+	}
+	return start, nil
+}
+
+// downloadUpdate saves the release exe to dest after checking it: the size
+// GitHub reports, the SHA-256 digest GitHub publishes for the file (when
+// present), and that it's a Windows program at all.
+func downloadUpdate(ctx context.Context, asset releaseAsset, dest string) error {
+	if asset.Size > maxUpdateSize {
+		return fmt.Errorf("update file is unexpectedly large (%d bytes)", asset.Size)
+	}
+	var wantSum []byte
+	if algo, hexSum, ok := strings.Cut(asset.Digest, ":"); ok && strings.EqualFold(algo, "sha256") {
+		sum, err := hex.DecodeString(hexSum)
+		if err != nil || len(sum) != sha256.Size {
+			return errors.New("the release lists an invalid checksum")
+		}
+		wantSum = sum
+	} else {
+		logAppend("update: release has no SHA-256 digest; checking size only")
+	}
+
+	req, _ := http.NewRequestWithContext(ctx, "GET", asset.BrowserDownloadURL, nil)
 	req.Header.Set("User-Agent", "koushin-updater")
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -142,63 +230,101 @@ func performSelfUpdate(ctx context.Context, newTag, exeURL string) error {
 		return fmt.Errorf("download http %d: %s", resp.StatusCode, string(body))
 	}
 
-	tmpPath := newPath + ".part"
-	f, err := os.Create(tmpPath)
+	tmp := dest + ".part"
+	f, err := os.Create(tmp)
 	if err != nil {
-		return fmt.Errorf("create temp exe: %w", err)
+		return fmt.Errorf("create download file: %w", err)
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp exe: %w", err)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxUpdateSize+1))
+	if err == nil {
+		err = f.Sync()
 	}
-	f.Close()
-
-	if err := os.Rename(tmpPath, newPath); err != nil {
-		return fmt.Errorf("rename temp->new exe: %w", err)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-
-	batPath := filepath.Join(dir, "koushin_update.bat")
-
-	script := `@echo off
-setlocal
-set EXE=%~1
-set NEWEXE=%~2
-
-REM small delay to let old Koushin exit
-ping 127.0.0.1 -n 3 >nul
-
-:retryMove
-move /Y "%NEWEXE%" "%EXE%" >nul 2>&1
-if errorlevel 1 (
-    REM file still locked? wait & retry
-    ping 127.0.0.1 -n 2 >nul
-    goto retryMove
-)
-
-REM start updated Koushin
-start "" "%EXE%"
-
-REM delete this updater script
-del "%~f0"
-
-endlocal
-`
-
-	if err := os.WriteFile(batPath, []byte(script), 0644); err != nil {
-		return fmt.Errorf("write updater bat: %w", err)
+	fail := func(e error) error {
+		os.Remove(tmp)
+		return e
 	}
-
-	cmd := hiddenCommand("cmd", "/c", batPath, exePath, newPath)
-	cmd.Dir = dir
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start updater: %w", err)
+	if err != nil {
+		return fail(fmt.Errorf("write update: %w", err))
 	}
-
+	if n > maxUpdateSize {
+		return fail(errors.New("update file is unexpectedly large"))
+	}
+	if asset.Size > 0 && n != asset.Size {
+		return fail(fmt.Errorf("download incomplete (%d of %d bytes)", n, asset.Size))
+	}
+	if wantSum != nil && !bytes.Equal(h.Sum(nil), wantSum) {
+		return fail(errors.New("the downloaded file doesn't match the release checksum"))
+	}
+	if !isWindowsExe(tmp) {
+		return fail(errors.New("the downloaded file isn't a Windows program"))
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return fail(fmt.Errorf("save update: %w", err))
+	}
 	return nil
 }
 
+func isWindowsExe(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var mz [2]byte
+	_, err = io.ReadFull(f, mz[:])
+	return err == nil && mz == [2]byte{'M', 'Z'}
+}
+
+// cleanupUpdateFiles removes files left over by updates: the previous
+// version (Koushin.exe.old), unfinished downloads, and the files the old
+// updater used (Koushin_new.exe, koushin_update.bat). The old version can
+// take a moment to fully close after an update, so this retries briefly.
+func cleanupUpdateFiles() {
+	exePath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if exePath, err = filepath.Abs(exePath); err != nil {
+		return
+	}
+	dir := filepath.Dir(exePath)
+	files := []string{
+		exePath + ".old",
+		exePath + ".new",
+		exePath + ".new.part",
+		filepath.Join(dir, "Koushin_new.exe"),
+		filepath.Join(dir, "Koushin_new.exe.part"),
+		filepath.Join(dir, "koushin_update.bat"),
+	}
+	if extra, err := filepath.Glob(globEscape(exePath) + ".old-*"); err == nil {
+		files = append(files, extra...)
+	}
+	go func() {
+		for attempt := 0; attempt < 10; attempt++ {
+			left := files[:0]
+			for _, f := range files {
+				if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+					left = append(left, f)
+				}
+			}
+			if len(left) == 0 {
+				return
+			}
+			files = left
+			time.Sleep(3 * time.Second)
+		}
+		for _, f := range files {
+			logAppend("update: could not remove leftover file ", filepath.Base(f))
+		}
+	}()
+}
+
 func checkForUpdatesInteractive(ctx context.Context, manual bool) {
-	tag, url, err := fetchLatestRelease(ctx)
+	tag, asset, err := fetchLatestRelease(ctx)
 	if err != nil {
 		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "failed", From: appVersion})
 		if manual {
@@ -238,21 +364,38 @@ func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 	uCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	if err := performSelfUpdate(uCtx, tag, url); err != nil {
+	start, err := performSelfUpdate(uCtx, asset)
+	if err != nil {
+		logAppend("update: ", err.Error())
 		messageBox("Koushin: Update failed",
 			"Failed to update:\n"+err.Error(),
 			mbOK|mbIconError)
 		return
 	}
 
-	statsUpdate(stats.KindUpdateInstall, stats.UpdateInfo{Result: "installed", From: cur, To: latest})
-
 	messageBox("Koushin: Updating",
 		"Koushin will now close and restart with the updated version.",
 		mbOK|mbIconInfo)
 
-	// os.Exit skips the normal shutdown, so close the statistics first.
+	if err := start(); err != nil {
+		logAppend("update: ", err.Error())
+		messageBox("Koushin: Update failed",
+			"Failed to update:\n"+err.Error(),
+			mbOK|mbIconError)
+		return
+	}
+	statsUpdate(stats.KindUpdateInstall, stats.UpdateInfo{Result: "installed", From: cur, To: latest})
+
+	// The new version waits for this one to close. os.Exit skips the normal
+	// shutdown, so close the statistics first.
 	partyShutdown()
 	closeStats()
 	os.Exit(0)
+}
+
+// globEscape escapes the characters filepath.Glob treats specially, so a
+// folder name like "Anime [2026]" is matched literally.
+func globEscape(path string) string {
+	r := strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
+	return r.Replace(path)
 }

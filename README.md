@@ -90,6 +90,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 - **Wrong anime is matched**: Use tray → **Select correct anime…** while the episode is playing. Your choice is remembered for the whole series.
 - **Watch party invite link doesn't open Koushin**: Start Koushin once first (it registers `koushin://` links), then click the link again. Or join with the room code from the tray menu.
 - **"AniList rate limited" in the tray tooltip**: AniList limits how many requests apps can make. Koushin waits and retries automatically.
+- **Windows or your antivirus warns about Koushin**: Koushin isn't code-signed yet, so new versions can trigger SmartScreen ("Windows protected your PC" → **More info** → **Run anyway**) or a false antivirus detection until they build up reputation. Koushin doesn't run scripts or hidden programs, and updates are checked against the checksum GitHub publishes before they're installed. To check a download yourself, compare `Get-FileHash Koushin.exe` (PowerShell) with the SHA-256 shown next to the file on the release page, or upload it to [VirusTotal](https://www.virustotal.com). If Microsoft Defender flags it, you can report it as a false positive [here](https://www.microsoft.com/wdsi/filesubmission).
 
 Settings, your AniList token, manual matches and `koushin.log` are stored in `%AppData%\Koushin`.
 
@@ -107,12 +108,12 @@ You need [Go 1.23+](https://go.dev/dl/). Then, on Windows:
 ```bash
 git clone https://github.com/hyuzipt/Koushin.git
 cd Koushin
-go build -trimpath -ldflags="-s -w -H=windowsgui" -o Koushin.exe
+go build -trimpath -ldflags="-w -H=windowsgui" -o Koushin.exe
 ```
 
 From macOS or Linux, cross-compile by prefixing the build with `GOOS=windows GOARCH=amd64`.
 
-Builds made this way have statistics switched off; everything else works the same. Official releases are built with `.\build.ps1`, which adds the private statistics key (see [internal/stats/README.md](internal/stats/README.md)).
+Builds made this way have statistics switched off; everything else works the same. Official releases are built with `.\build.ps1`, which adds the private statistics key (see [internal/stats/README.md](internal/stats/README.md)) and refreshes the exe's version information from `winres/winres.json`.
 
 Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `config.go`.
 

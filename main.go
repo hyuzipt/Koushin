@@ -74,12 +74,17 @@ func main() {
 	// the running one and exits.
 	autostart, link := parseArgs(os.Args[1:])
 	ln, err := net.Listen("tcp", instanceAddr)
+	if err != nil && hasArg(os.Args[1:], updatedFlag) {
+		// Started by an update: the old version is still closing.
+		ln, err = waitForInstanceSlot(30 * time.Second)
+	}
 	if err != nil {
 		forwardToRunningInstance(link)
 		return
 	}
 	defer ln.Close()
 	instanceListener = ln
+	cleanupUpdateFiles()
 
 	firstRun := !fileExists(store.file())
 	cfg := loadConfig()
@@ -117,6 +122,28 @@ func main() {
 
 // startupLink is a koushin:// invite link Koushin was started with, if any.
 var startupLink string
+
+// waitForInstanceSlot keeps trying to become the running Koushin while the
+// previous version finishes closing after an update.
+func waitForInstanceSlot(limit time.Duration) (net.Listener, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		ln, err := net.Listen("tcp", instanceAddr)
+		if err == nil || time.Now().After(deadline) {
+			return ln, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func hasArg(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
 
 // parseArgs separates Koushin's own flags from an invite link argument.
 func parseArgs(args []string) (autostart bool, link string) {

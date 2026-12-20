@@ -1,0 +1,58 @@
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": "../koushin.ico"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {
+          "name": "Koushin",
+          "version": ""
+        },
+        "description": "Koushin",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "unaware",
+        "disable-theming": false,
+        "disable-window-filtering": false,
+        "high-resolution-scrolling-aware": false,
+        "ultra-high-resolution-scrolling-aware": false,
+        "long-path-aware": false,
+        "printer-driver-isolation": false,
+        "gdi-scaling": false,
+        "segment-heap": false,
+        "use-common-controls-v6": false
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {
+          "file_version": "0.0.0.0",
+          "product_version": "0.0.0.0"
+        },
+        "info": {
+          "0409": {
+            "Comments": "Shows what you watch in mpv on Discord and keeps AniList up to date.",
+            "CompanyName": "hyuzipt",
+            "FileDescription": "Koushin",
+            "FileVersion": "",
+            "InternalName": "Koushin",
+            "LegalCopyright": "Copyright (c) 2025 hyuzipt",
+            "LegalTrademarks": "",
+            "OriginalFilename": "Koushin.exe",
+            "PrivateBuild": "",
+            "ProductName": "Koushin",
+            "ProductVersion": "",
+            "SpecialBuild": ""
+          }
+        }
+      }
+    }
+  }
+}

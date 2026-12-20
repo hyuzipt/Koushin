@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -21,7 +20,7 @@ const windowsRunValueName = "Koushin"
 const autostartFlag = "--autostart"
 
 func setWindowsRunOnStartup(enabled bool) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKeyPath, registry.SET_VALUE)
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKeyPath, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -44,7 +43,7 @@ func setWindowsRunOnStartup(enabled bool) error {
 		return err
 	}
 	cmd := "\"" + exe + "\" " + autostartFlag
-	return k.SetStringValue(windowsRunValueName, cmd)
+	return setStringIfChanged(k, windowsRunValueName, cmd)
 }
 
 func startMenuShortcutPath() (string, error) {
@@ -56,10 +55,6 @@ func startMenuShortcutPath() (string, error) {
 		return "", errors.New("could not determine AppData directory")
 	}
 	return filepath.Join(base, "Microsoft", "Windows", "Start Menu", "Programs", "Koushin", "Koushin.lnk"), nil
-}
-
-func escapePowerShellSingleQuoted(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
 }
 
 func ensureStartMenuShortcut() error {
@@ -79,30 +74,13 @@ func ensureStartMenuShortcut() error {
 	if err != nil {
 		return err
 	}
-	wd := filepath.Dir(exe)
-
 	if err := os.MkdirAll(filepath.Dir(lnkPath), 0700); err != nil {
 		return err
 	}
-
-	ps := "$WshShell = New-Object -ComObject WScript.Shell; " +
-		"$Shortcut = $WshShell.CreateShortcut('" + escapePowerShellSingleQuoted(lnkPath) + "'); " +
-		"$Shortcut.TargetPath = '" + escapePowerShellSingleQuoted(exe) + "'; " +
-		"$Shortcut.WorkingDirectory = '" + escapePowerShellSingleQuoted(wd) + "'; " +
-		"$Shortcut.IconLocation = '" + escapePowerShellSingleQuoted(exe) + ",0'; " +
-		"$Shortcut.Description = 'Koushin'; " +
-		"$Shortcut.Save();"
-
-	cmd := hiddenCommand("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("create start menu shortcut: %w (%s)", err, strings.TrimSpace(string(out)))
+	if err := createShortcut(lnkPath, exe, filepath.Dir(exe), "Koushin"); err != nil {
+		return fmt.Errorf("create start menu shortcut: %w", err)
 	}
 	return nil
-}
-
-func openBrowser(u string) {
-	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
 }
 
 var (
@@ -140,15 +118,6 @@ func messageBox(title, text string, style uint32) int {
 	return int(r)
 }
 
-// hiddenCommand is exec.Command for console programs, without flashing a
-// console window (Koushin itself is a GUI app).
-func hiddenCommand(name string, args ...string) *exec.Cmd {
-	const createNoWindow = 0x08000000
-	cmd := exec.Command(name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	return cmd
-}
-
 // registerURLProtocol makes koushin:// links (watch party invites) open
 // Koushin. It only touches the current user's registry and is refreshed on
 // every start so it follows the exe if it moves.
@@ -161,12 +130,12 @@ func registerURLProtocol() error {
 		return err
 	}
 	set := func(path, name, value string) error {
-		k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\koushin`+path, registry.SET_VALUE)
+		k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\koushin`+path, registry.QUERY_VALUE|registry.SET_VALUE)
 		if err != nil {
 			return err
 		}
 		defer k.Close()
-		return k.SetStringValue(name, value)
+		return setStringIfChanged(k, name, value)
 	}
 	steps := []struct{ path, name, value string }{
 		{``, ``, `URL:Koushin watch party`},
@@ -182,9 +151,11 @@ func registerURLProtocol() error {
 	return nil
 }
 
-// copyToClipboard puts text on the Windows clipboard using clip.exe.
-func copyToClipboard(text string) error {
-	cmd := hiddenCommand("clip")
-	cmd.Stdin = strings.NewReader(text)
-	return cmd.Run()
+// setStringIfChanged writes a registry string only when it differs, so
+// Koushin doesn't rewrite its registry entries on every start.
+func setStringIfChanged(k registry.Key, name, value string) error {
+	if cur, _, err := k.GetStringValue(name); err == nil && cur == value {
+		return nil
+	}
+	return k.SetStringValue(name, value)
 }
