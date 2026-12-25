@@ -10,10 +10,18 @@
 #
 # Usage:  .\build.ps1            release build (needs the key file)
 #         .\build.ps1 -Dev       development build (statistics off)
+#         .\build.ps1 -WrappedTest
+#                                private test build (dist\Koushin-test.exe):
+#                                a release build plus --wrapped-test. It
+#                                contains the key and is NOT for publishing.
 
-param([switch]$Dev)
+param([switch]$Dev, [switch]$WrappedTest)
 
 $ErrorActionPreference = "Stop"
+if ($Dev -and $WrappedTest) {
+    Write-Host "Use either -Dev or -WrappedTest, not both." -ForegroundColor Red
+    exit 1
+}
 Set-Location $PSScriptRoot
 
 if (Test-Path "koushin.syso") {
@@ -52,15 +60,16 @@ if (-not $Dev) {
         Write-Host "$key still has the placeholder; paste your real key into it." -ForegroundColor Red
         exit 1
     }
-    $flags += "-tags=release"
+    $flags += if ($WrappedTest) { "-tags=release,wrappedtest" } else { "-tags=release" }
 }
 
 New-Item -ItemType Directory -Force dist | Out-Null
 $env:GOOS = "windows"; $env:GOARCH = "amd64"
-go build @flags -o dist\Koushin.exe .
+$out = if ($WrappedTest) { "dist\Koushin-test.exe" } else { "dist\Koushin.exe" }
+go build @flags -o $out .
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$kind = if ($Dev) { "development build (statistics off)" } else { "release build" }
-$hash = (Get-FileHash dist\Koushin.exe -Algorithm SHA256).Hash.ToLower()
-Write-Host "Built dist\Koushin.exe $version ($kind)" -ForegroundColor Green
+$kind = if ($Dev) { "development build (statistics off)" } elseif ($WrappedTest) { "test build, don't publish" } else { "release build" }
+$hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+Write-Host "Built $out $version ($kind)" -ForegroundColor Green
 Write-Host "SHA-256: $hash"

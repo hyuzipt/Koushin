@@ -5,111 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Koushin · Select anime</title>
 <style>
-  :root {
-    color-scheme: light dark;
-    --bg: #f6f6f8; --panel: #fff; --text: #17171c; --muted: #6b6b76;
-    --line: #e6e6eb; --hover: #f1f1f5; --accent: #c0392b; --accent-text: #fff;
-    --ok: #1e8e3e; --warn-bg: #fff4e5; --warn-text: #8a4b00;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #111114; --panel: #1a1a1f; --text: #ececf1; --muted: #9a9aa6;
-      --line: #2a2a31; --hover: #23232a; --accent: #e0584a;
-      --ok: #4cc26b; --warn-bg: #3a2a12; --warn-text: #ffcf8a;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
-  header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
-  h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
-  .brand { color: var(--accent); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
-  .file {
-    color: var(--muted); font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 20px;
-  }
-  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+/*pages.css*/
+  .page:not(.solo) { align-items: start; }
+  .file { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .current { margin-top: 36px; }
+  .current .list { border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.03); }
 
-  .current { margin-bottom: 20px; }
-
-  .search { position: relative; margin-bottom: 10px; }
-  .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-  .search input {
-    width: 100%; padding: 11px 38px 11px 38px; font: inherit; font-size: 15px;
-    color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; outline: none;
-  }
-  .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .search { position: relative; }
+  .search svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .search .field { padding: 13px 44px; font-size: 16px; }
   .search input::-webkit-search-cancel-button { display: none; }
   .search .clear {
     position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-    border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; padding: 2px 6px; display: none;
+    border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 6px 9px; display: none;
   }
+  .search .clear:hover { color: var(--ink); }
   .search.has-text .clear { display: block; }
 
-  .status { min-height: 20px; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
-  .banner { background: var(--warn-bg); color: var(--warn-text); padding: 8px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 10px; display: none; }
+  .status { min-height: 20px; color: var(--muted); font-size: 13px; margin: 12px 0 8px; }
+  .banner { background: rgba(255,207,138,.1); border: 1px solid rgba(255,207,138,.35); color: #ffdca8; padding: 10px 14px; border-radius: 12px; font-size: 14px; margin-top: 12px; display: none; }
   .banner.show { display: block; }
 
-  .list { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .list:empty { display: none; }
-  .row {
-    display: flex; align-items: center; gap: 12px; padding: 10px 12px;
-    border-top: 1px solid var(--line); cursor: pointer;
-  }
-  .row:first-child { border-top: 0; }
-  .row:hover, .row.active { background: var(--hover); }
-  .row.is-current { box-shadow: inset 3px 0 0 var(--accent); }
-  .cover { width: 42px; height: 60px; border-radius: 6px; object-fit: cover; background: var(--line); flex: none; }
+  .row { display: flex; align-items: center; gap: 16px; padding: 12px; border-radius: 14px; }
+  #results .row { cursor: pointer; }
+  #results .row:hover, #results .row.active { background: rgba(255,255,255,.07); }
+  #results .row.is-current { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
+  .cover { width: 54px; height: 77px; border-radius: 7px; object-fit: cover; background: #1b2028; box-shadow: 0 0 0 2px #aeb8c3; flex: none; }
   .info { flex: 1; min-width: 0; }
-  .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .alt { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; align-items: center; }
-  .chip { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; }
-  .chip.cur { color: var(--accent); border-color: var(--accent); }
-  .meta a { font-size: 11px; color: var(--muted); text-decoration: none; }
-  .meta a:hover { color: var(--accent); text-decoration: underline; }
+  .title { font-weight: 600; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+  .alt { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; align-items: center; }
+  .chip { font-size: 12px; line-height: 1.5; color: #c9d2dc; border: 1px solid rgba(255,255,255,.2); border-radius: 99px; padding: 0 9px; }
+  .chip.cur { background: var(--pill); border-color: transparent; color: #0b0e12; font-weight: 600; }
+  .meta a { font-size: 12px; color: var(--muted); text-decoration: none; margin-left: 2px; }
+  .meta a:hover { color: var(--ink); text-decoration: underline; }
   .pick {
-    flex: none; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-    padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text);
+    flex: none; font-size: 14px; font-weight: 600; cursor: pointer;
+    padding: 7px 16px; border-radius: 99px; border: 1px solid rgba(255,255,255,.25); background: transparent; color: var(--ink);
   }
-  .row:hover .pick, .row.active .pick { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .row:hover .pick, .row.active .pick { background: var(--pill); border-color: transparent; color: #0b0e12; }
   .pick:disabled { opacity: .5; cursor: default; }
 
-  .skeleton .cover, .skeleton .bar { animation: pulse 1.2s ease-in-out infinite; }
-  .bar { height: 10px; border-radius: 4px; background: var(--line); margin: 6px 0; }
+  .skeleton { pointer-events: none; }
+  .skeleton .cover, .skeleton .bar { animation: pulse 1.2s ease-in-out infinite; box-shadow: none; }
+  .bar { height: 11px; border-radius: 5px; background: #1b2028; margin: 8px 0; }
   @keyframes pulse { 50% { opacity: .45; } }
 
-  .done { text-align: center; padding: 64px 20px; }
-  .done .tick { width: 48px; height: 48px; border-radius: 50%; background: var(--ok); color: #fff; display: inline-grid; place-items: center; font-size: 26px; }
-  .done h2 { margin: 16px 0 4px; font-size: 18px; }
-  .done p { color: var(--muted); margin: 0; }
-  kbd { font: 11px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
-  .hint { color: var(--muted); font-size: 12px; margin-top: 12px; text-align: right; }
+  kbd { font: 12px var(--wide); border: 1px solid rgba(255,255,255,.3); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; }
+  .hint { color: var(--dim); font-size: 13px; margin-top: 16px; text-align: right; }
+
+  @media (min-width: 961px) { .intro { position: sticky; top: 72px; } }
+  @media (max-width: 960px) { .current { margin-top: 24px; } }
+  @media (max-width: 480px) { .row { gap: 12px; padding: 10px; } .hint { display: none; } }
 </style>
 </head>
 <body>
-<main id="app">
-  <header><span class="brand">Koushin</span><h1>Select the correct anime</h1></header>
-  <p class="file" id="file"></p>
+<main id="app" class="page">
+  <div class="intro">
+    <div class="eyebrow">Koushin</div>
+    <h1><span class="chrome">Select the correct anime</span></h1>
+    <p class="file" id="file"></p>
 
-  <section class="current" id="currentWrap" hidden>
-    <p class="label">Currently matched</p>
-    <div class="list" id="current"></div>
-  </section>
-
-  <p class="label">Search AniList</p>
-  <div class="search" id="searchBox">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="Search by title…" autocomplete="off" spellcheck="false" autofocus>
-    <button class="clear" id="clear" title="Clear" aria-label="Clear search">×</button>
+    <section class="current" id="currentWrap" hidden>
+      <p class="label">Currently matched</p>
+      <div class="list" id="current"></div>
+    </section>
   </div>
-  <div class="banner" id="banner"></div>
-  <div class="status" id="status"></div>
-  <div class="list" id="results"></div>
-  <p class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to select</p>
+
+  <div class="panel">
+    <label class="label" for="q">Search AniList</label>
+    <div class="search" id="searchBox">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="field" id="q" type="search" placeholder="Search by title…" autocomplete="off" spellcheck="false" autofocus>
+      <button class="clear" id="clear" title="Clear" aria-label="Clear search">×</button>
+    </div>
+    <div class="banner" id="banner"></div>
+    <div class="status" id="status" role="status"></div>
+    <div class="list" id="results"></div>
+    <p class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to select</p>
+  </div>
 </main>
 
 <script>
@@ -267,9 +242,11 @@
   }
 
   function showDone(m) {
-    const wrap = el('div', 'done');
+    const wrap = el('div', 'panel done');
     wrap.append(el('div', 'tick', '✓'), el('h2', '', m.title), el('p', '', 'Saved. Koushin will use this for the whole series. You can close this tab.'));
+    $('app').classList.add('solo');
     $('app').replaceChildren(wrap);
+    scrollTo(0, 0);
     setTimeout(() => { try { window.open('', '_self'); window.close(); } catch (_) {} }, 1200);
   }
 

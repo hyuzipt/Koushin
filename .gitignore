@@ -3,3 +3,5 @@ docs/
 main_test.go
 # Statistics encryption key (never commit; keep a private backup)
 internal/stats/key_release.go
+# Wrangler (relay deploys) keeps account details here
+.wrangler/

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Koushin Wrapped</title>
+<link rel="stylesheet" href="/assets/2026/wrapped.css">
+<script src="/assets/core/gif.js" defer></script>
+<script src="/assets/core/player.js" defer></script>
+<script src="/assets/2026/pages.js" defer></script>
+</head>
+<body>
+<div id="amb"></div>
+<main id="stage" aria-label="Koushin Wrapped">
+<canvas id="gl" aria-hidden="true"></canvas><div class="blob" aria-hidden="true"><i></i></div>
+<div class="sheen fx" aria-hidden="true"></div>
+<div id="bars" class="bars" aria-hidden="true"></div>
+<div class="ui"><span class="brand" id="brand">Koushin Wrapped</span>
+ <button id="pauseBtn" class="ctl" type="button" aria-label="Pause"><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><svg class="pl" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button>
+ <button id="menuBtn" type="button" aria-label="Menu (Esc)" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></button></div>
+
+<section id="start" aria-label="Start">
+ <p class="eyebrow">Koushin</p>
+ <h1 class="ttl wide chrome">WRAPPED</h1>
+ <p class="yr wide chrome" id="startYear"></p>
+ <div class="gen" role="status"><div class="ring"></div><p class="muted" id="genText">Opening your Wrapped…</p></div>
+ <div class="go"><button id="startBtn" class="pill" type="button">Tap to start</button><p class="tiny">→ next · ← back · Space pause · Esc menu</p></div>
+</section>
+
+<div id="pages"></div>
+<div id="live" class="sr" aria-live="polite"></div>
+<dialog id="menu" aria-label="Wrapped menu"><form method="dialog">
+ <p class="mh" id="menuTitle">Paused · Koushin Wrapped</p>
+ <button value="resume" autofocus>▶&nbsp; Resume</button>
+ <button type="button" data-act="replay">↺&nbsp; Replay from the start</button>
+ <details><summary>⇢&nbsp; Jump to page</summary><div id="jump"></div></details>
+ <label><input type="checkbox" id="rmT"> Reduce motion</label>
+ <button type="button" data-act="gif">⤓&nbsp; Save Wrapped (animated GIF)</button>
+ <button type="button" data-act="save">⤓&nbsp; Save still image (PNG, 1080×1920)</button>
+ <button type="button" data-act="square">⤓&nbsp; Save square image (1080×1080)</button>
+ <button type="button" data-act="close">✕&nbsp; Close Wrapped</button>
+ <p class="kb"><kbd>→</kbd> next · <kbd>←</kbd> back · <kbd>Space</kbd> pause · <kbd>F</kbd> full screen · <kbd>Esc</kbd> menu · tap the sides to move, hold to pause</p>
+</form></dialog>
+</main>
+</body>
+</html>

@@ -13,7 +13,6 @@ package main
 import (
 	"context"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"koushin/internal/stats"
@@ -27,9 +26,6 @@ import (
 
 	"github.com/getlantern/systray"
 )
-
-//go:embed web/party.html
-var partyHTML []byte
 
 type partyMode int
 
@@ -730,7 +726,7 @@ func openJoinPage(ctx context.Context, code string) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(partyHTML)
+		_, _ = w.Write(localPage("party.html"))
 	})
 	mux.HandleFunc("/api/context", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {

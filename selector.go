@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"math"
@@ -15,9 +14,6 @@ import (
 	"sync"
 	"time"
 )
-
-//go:embed web/selector.html
-var selectorHTML []byte
 
 // selectorContext is what the "Select correct anime" page shows on open.
 type selectorContext struct {
@@ -102,7 +98,7 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		touch()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(selectorHTML)
+		_, _ = w.Write(localPage("selector.html"))
 	})
 
 	mux.HandleFunc("/api/context", func(w http.ResponseWriter, r *http.Request) {

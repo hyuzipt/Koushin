@@ -1,0 +1,71 @@
+/* The look shared by Koushin's local pages: Wrapped's chrome on black,
+   without the motion. localPage (pages.go) puts it in each page. */
+:root {
+  color-scheme: dark;
+  --ink: #eef2f6; --muted: #a3adb9; --dim: #8b96a3; --line: rgba(255,255,255,.13); --focus: #b8f3ff;
+  --wide: Bahnschrift, "Arial Narrow", "Segoe UI", system-ui, sans-serif;
+  --chrome: linear-gradient(180deg, #fff 0%, #dfe6ee 26%, #8e99a6 45%, #4a5461 51%, #a3aebb 60%, #f3f7fb 80%, #c3ccd6 100%);
+  --pill: linear-gradient(180deg, #fff, #e2e8ef 45%, #b9c3ce);
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; overflow-x: hidden; color: var(--ink);
+  background: #07080b radial-gradient(60vw 60vw at 85% 0, #10151c, transparent) no-repeat;
+  font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+h1, h2, p { margin: 0; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Layout: the title beside a glass panel, stacked on narrow windows. */
+.page {
+  isolation: isolate; min-height: 100vh; max-width: 1240px; margin: 0 auto; padding: 72px 48px;
+  display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); gap: 64px; align-items: center;
+}
+.page.solo { grid-template-columns: minmax(0, 480px); justify-content: center; }
+.panel {
+  position: relative; padding: 28px; border: 1px solid var(--line); border-radius: 20px;
+  background: linear-gradient(160deg, rgba(27,31,38,.95), rgba(10,12,16,.96)); box-shadow: 0 24px 64px rgba(0,0,0,.5);
+}
+/* The chrome, behind the panel's corner so text never sits on it. */
+.panel::before {
+  content: ""; position: absolute; z-index: -1; top: -170px; right: -160px; width: 500px; height: 500px;
+  background: url(__BLOB__) center / contain no-repeat; pointer-events: none;
+}
+
+.eyebrow, .label { font-family: var(--wide); font-size: 12px; font-weight: 600; letter-spacing: .24em; text-transform: uppercase; color: var(--muted); }
+.label { display: block; letter-spacing: .16em; margin-bottom: 10px; }
+h1 { font: 700 clamp(44px, 6vw, 80px)/1 var(--wide); font-stretch: condensed; letter-spacing: -.015em; text-wrap: balance; margin: 14px 0 18px; }
+/* Each line gets the whole gradient, however the title wraps. */
+.chrome { background: var(--chrome); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.sub { font-size: 17px; color: #c9d2dc; }
+
+.pill {
+  border: 0; border-radius: 99px; padding: 13px 28px; cursor: pointer; background: var(--pill); color: #0b0e12;
+  font-weight: 700; box-shadow: inset 0 1px 0 #fff, 0 8px 24px rgba(0,0,0,.4);
+}
+.pill:hover { filter: brightness(1.06); }
+.pill:disabled { opacity: .4; cursor: default; filter: none; }
+
+.field {
+  width: 100%; border: 1px solid rgba(255,255,255,.2); border-radius: 12px; outline: none;
+  background: rgba(0,0,0,.4); color: var(--ink);
+}
+.field::placeholder { color: #75808d; }
+.field:focus { border-color: var(--focus); box-shadow: 0 0 0 3px rgba(184,243,255,.18); }
+.field:disabled { opacity: .5; }
+
+.done { text-align: center; padding: 48px 32px; overflow-wrap: anywhere; }
+.tick { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 28px; line-height: 1; background: var(--pill); color: #0b0e12; }
+.done h2 { font-size: 24px; line-height: 1.25; margin: 20px 0 8px; }
+.done p { color: var(--muted); }
+
+@media (max-width: 960px) {
+  .page { grid-template-columns: minmax(0, 620px); justify-content: center; align-content: center; gap: 36px; padding: 48px 20px; }
+  .panel { padding: 22px 18px; }
+  .panel::before { top: -108px; right: -120px; width: 310px; height: 310px; }
+  .page:not(.solo) .panel::before { top: -46px; } /* within the gap: the title is above */
+}
+@media (forced-colors: active) { .chrome { background: none; color: CanvasText; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }

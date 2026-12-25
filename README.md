@@ -27,6 +27,7 @@ A small Windows tray app. You download it, run it, and forget it's there.
 - **Openings & endings**: the tray menu shows the OP and ED of the episode you're watching, from [AnimeThemes](https://animethemes.moe). Click one to watch it there
 - **Watch parties**: host a room and share an invite link. Friends' Discord status follows what you're watching, and their AniList can update too. No port forwarding needed
 - **Manga too**: shows what you're reading in [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)
+- **Koushin Wrapped**: your anime and manga year as a full-screen recap, with a card to save. It shows up in the tray menu at the end of the year (sign in to AniList for the full version)
 - **Self-updating**: a one-click update check, a startup toggle and a Start Menu shortcut
 
 ## Quick start
@@ -76,8 +77,8 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 | `HTTP_USER_AGENT` | `koushin/<version>` | User agent sent with API requests |
 | `KOUSHIN_RELAY_URL` | built in | Watch party relay address |
 | `SUWAYOMI_URL` | `http://localhost:4567` | Suwayomi server address |
-| `SUWAYOMI_POLL_SEC` | `5` | Suwayomi polling interval (1–60) |
-| `SUWAYOMI_READING_TIMEOUT_SEC` | `120` | Idle time before reading status clears (10–600) |
+| `SUWAYOMI_POLL_SEC` | `5` | Suwayomi polling interval (1-60) |
+| `SUWAYOMI_READING_TIMEOUT_SEC` | `120` | Idle time before reading status clears (10-600) |
 
 </details>
 
@@ -95,7 +96,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 
 Settings, your AniList token, manual matches, the AnimeThemes cache (`animethemes.json`) and `koushin.log` are stored in `%AppData%\Koushin`.
 
-Koushin also keeps private, encrypted statistics about your watching in that folder, as groundwork for a future yearly recap. They never leave your computer: no analytics, no cloud, no extra requests.
+Koushin also keeps private, encrypted statistics about your watching in that folder, used for your yearly Koushin Wrapped. They never leave your computer: no analytics, no cloud. Wrapped is made on your computer too, with your list and activity from AniList. For its "guess the opening" game, Koushin downloads one opening from AnimeThemes, keeps it in that folder and deletes it when the Wrapped period is over.
 
 </details>
 

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,7 +62,13 @@ type atTheme struct {
 type atEntry struct {
 	Version  int    `json:"v,omitempty"`
 	Episodes string `json:"eps,omitempty"`
+	Page     string `json:"page,omitempty"`  // its best video's page: "OP2v2-NCBD1080"
+	Audio    string `json:"audio,omitempty"` // its best video's audio file (Wrapped)
 }
+
+// themesCacheVersion is 3 since entries have their page and audio (0.4.0); an
+// older cache is looked up again.
+const themesCacheVersion = 3
 
 var themesCache = struct {
 	mu        sync.Mutex
@@ -96,7 +103,7 @@ func loadThemesCacheLocked() {
 		return
 	}
 	var f themesCacheFile
-	if json.Unmarshal(b, &f) != nil || f.V != 1 {
+	if json.Unmarshal(b, &f) != nil || f.V != themesCacheVersion {
 		return
 	}
 	for _, a := range f.Anime {
@@ -120,7 +127,7 @@ func saveThemesCacheLocked() {
 		}
 		list = list[:themesMaxCached]
 	}
-	b, err := json.Marshal(themesCacheFile{V: 1, Anime: list})
+	b, err := json.Marshal(themesCacheFile{V: themesCacheVersion, Anime: list})
 	if err != nil {
 		return
 	}
@@ -205,10 +212,18 @@ const animeThemesQuery = `query ($id: Int!) {
       id type sequence slug
       group { slug }
       song { title { romaji native } performances { alias relevance artist { name { main } } } }
-      animethemeentries { version episodes }
+      animethemeentries { version episodes videos { nodes { tags priority audio { link } } } }
     }
   }
 }`
+
+type atVideo struct {
+	Tags     string `json:"tags"`     // "NCBD1080", empty for a plain TV rip
+	Priority int    `json:"priority"` // AnimeThemes' own ranking, higher is better
+	Audio    *struct {
+		Link string `json:"link"`
+	} `json:"audio"`
+}
 
 type atResponse struct {
 	Data struct {
@@ -245,6 +260,9 @@ type atResponse struct {
 				Entries []struct {
 					Version  int     `json:"version"`
 					Episodes *string `json:"episodes"`
+					Videos   struct {
+						Nodes []atVideo `json:"nodes"`
+					} `json:"videos"`
 				} `json:"animethemeentries"`
 			} `json:"animethemes"`
 		} `json:"findAnimeByExternalSite"`
@@ -320,12 +338,20 @@ func fetchAnimeThemes(ctx context.Context, aniID int, ua string) (*atAnime, erro
 				th.Song = firstNonEmpty(t.Song.Title.Romaji, t.Song.Title.Native)
 				th.Artist = joinArtists(t.Song.Performances)
 			}
+			seq, group := 1, "" // AnimeThemes shows a theme without a number as 1
+			if t.Sequence != nil && *t.Sequence > 0 {
+				seq = *t.Sequence
+			}
+			if t.Group != nil {
+				group = t.Group.Slug
+			}
 			for _, e := range t.Entries {
 				eps := ""
 				if e.Episodes != nil {
 					eps = strings.TrimSpace(*e.Episodes)
 				}
-				th.Entries = append(th.Entries, atEntry{Version: e.Version, Episodes: eps})
+				th.Entries = append(th.Entries, atEntry{Version: e.Version, Episodes: eps,
+					Page: themePage(t.Type, seq, e.Version, group, e.Videos.Nodes), Audio: themeAudio(e.Videos.Nodes)})
 			}
 			out.Themes = append(out.Themes, th)
 		}
@@ -333,6 +359,44 @@ func fetchAnimeThemes(ctx context.Context, aniID int, ua string) (*atAnime, erro
 	}
 	out.Missing = out.URL == ""
 	return out, nil
+}
+
+// themePage is the last part of the address of an entry's best video, or ""
+// without one. animethemes.moe only has pages for videos, and only under the
+// exact name <OP|ED><#>[v#][-<Group>][-<Tags>]: "OP2" is a 404 when its video
+// is "OP2-NCBD1080".
+func themePage(typ string, seq, version int, group string, videos []atVideo) string {
+	if len(videos) == 0 {
+		return ""
+	}
+	best := videos[0]
+	for _, v := range videos[1:] {
+		if v.Priority > best.Priority {
+			best = v
+		}
+	}
+	p := typ + strconv.Itoa(seq)
+	if version > 1 {
+		p += "v" + strconv.Itoa(version)
+	}
+	if group != "" {
+		p += "-" + group
+	}
+	if best.Tags != "" {
+		p += "-" + best.Tags
+	}
+	return p
+}
+
+// themeAudio is the address of the best video's audio file, or "".
+func themeAudio(videos []atVideo) string {
+	best, link := 0, ""
+	for _, v := range videos {
+		if v.Audio != nil && allowedAudioHost(v.Audio.Link) && (link == "" || v.Priority > best) {
+			best, link = v.Priority, v.Audio.Link
+		}
+	}
+	return link
 }
 
 // joinArtists lists the distinct performers by relevance ("A, B & C").
@@ -371,7 +435,8 @@ func joinArtists(ps []struct {
 // episodeTheme is a theme shown for the current episode.
 type episodeTheme struct {
 	stats.ThemeRef
-	URL string // its AnimeThemes page
+	URL      string // its AnimeThemes page
+	AnimeURL string // the anime's page, if that one is gone
 }
 
 var episodeRangeRe = regexp.MustCompile(`^(\d+)\s*(?:-\s*(\d*))?$`)
@@ -438,7 +503,7 @@ func themesForEpisode(a *atAnime, ep string, totalEps int) []episodeTheme {
 			if t.Type != typ {
 				continue
 			}
-			placed, matched, version := false, false, 0
+			placed, matched, page := false, false, ""
 			for _, e := range t.Entries {
 				rs, ok := parseEpisodes(e.Episodes)
 				if !ok {
@@ -447,13 +512,14 @@ func themesForEpisode(a *atAnime, ep string, totalEps int) []episodeTheme {
 				placed = true
 				for _, r := range rs {
 					if n > 0 && n >= r[0] && n <= r[1] && !matched {
-						matched, version = true, e.Version
+						matched, page = true, e.Page
 					}
 				}
 			}
 			et := episodeTheme{
 				ThemeRef: stats.ThemeRef{ID: t.ID, Type: t.Type, Slug: t.Slug, Song: t.Song, Artist: t.Artist},
-				URL:      themeURL(a, t, version),
+				URL:      themeURL(a, t, page),
+				AnimeURL: a.URL,
 			}
 			switch {
 			case matched, n == 1 && totalEps == 1: // a single-episode work has all its themes
@@ -472,13 +538,43 @@ func themesForEpisode(a *atAnime, ep string, totalEps int) []episodeTheme {
 	return out
 }
 
-// themeURL is the theme's page on animethemes.moe ("…/OP1", "…/OP1v2").
-func themeURL(a *atAnime, t atTheme, version int) string {
-	u := strings.TrimRight(a.URL, "/") + "/" + t.Slug
-	if version > 1 {
-		u += "v" + strconv.Itoa(version)
+// themeURL is the theme's page on animethemes.moe: the given one (of the
+// episode's version), else the theme's first, else the anime's page.
+func themeURL(a *atAnime, t atTheme, page string) string {
+	for _, e := range t.Entries {
+		page = firstNonEmpty(page, e.Page)
 	}
-	return u
+	if page == "" {
+		return a.URL
+	}
+	return strings.TrimRight(a.URL, "/") + "/" + url.PathEscape(page)
+}
+
+// workingThemeURL is what a click opens: the theme's page, or the anime's
+// page when AnimeThemes says the theme's doesn't exist (a video was replaced
+// since the lookup). One small request per click; when it can't tell, the
+// theme's page is used.
+func workingThemeURL(ctx context.Context, t episodeTheme, ua string) string {
+	if t.AnimeURL == "" || t.URL == t.AnimeURL {
+		return t.URL
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, t.URL, nil)
+	if err != nil {
+		return t.URL
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return t.URL
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		logAppend("animethemes: no page at ", t.URL, "; opening the anime's page")
+		return t.AnimeURL
+	}
+	return t.URL
 }
 
 // themeRefs converts to what statistics record.

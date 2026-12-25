@@ -456,57 +456,7 @@ func oauthLogin(ctx context.Context) error {
 		responseMu.Unlock()
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, `<!doctype html>
-<html><head><meta charset="utf-8"><title>Koushin · AniList Login</title></head>
-<body style="font-family:system-ui;max-width:680px;margin:40px auto;line-height:1.5;text-align:center">
-<h2>Completing login...</h2>
-<p id="status">Processing authentication...</p>
-<script>
-(function() {
-	// The access token is in the URL fragment (after #)
-	const hash = window.location.hash.substring(1); // Remove the leading #
-	
-	if (!hash) {
-		document.getElementById('status').textContent = 'No authentication data found. Please try again.';
-		return;
-	}
-	
-	const params = new URLSearchParams(hash);
-	const token = params.get('access_token');
-	const error = params.get('error');
-	
-	if (error) {
-		document.getElementById('status').textContent = 'Authentication failed: ' + error;
-		fetch('/submit', {
-			method: 'POST',
-			headers: {'Content-Type': 'application/json'},
-			body: JSON.stringify({error: error})
-		});
-		return;
-	}
-	
-	if (token) {
-		document.getElementById('status').textContent = 'Login successful! Closing...';
-		fetch('/submit', {
-			method: 'POST',
-			headers: {'Content-Type': 'application/json'},
-			body: JSON.stringify({token: token})
-		}).then(response => {
-			if (response.ok) {
-				document.getElementById('status').textContent = 'Login successful! You can close this window.';
-				setTimeout(() => window.close(), 1500);
-			} else {
-				document.getElementById('status').textContent = 'Login failed. Please try again.';
-			}
-		}).catch(err => {
-			document.getElementById('status').textContent = 'Error: ' + err.message;
-		});
-	} else {
-		document.getElementById('status').textContent = 'No access token found. Please try again.';
-	}
-})();
-</script>
-</body></html>`)
+		_, _ = w.Write(localPage("login.html"))
 	})
 
 	// The page may post more than once; never block the handler.

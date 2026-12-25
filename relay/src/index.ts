@@ -8,6 +8,7 @@
 // WebSocket Hibernation API, so an idle room costs nothing.
 
 import { DurableObject } from "cloudflare:workers";
+import { BLOB } from "./blob";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -384,30 +385,41 @@ function invitePage(code: string | null, env: Env): string {
   const download = env.DOWNLOAD_URL ?? "https://github.com/hyuzipt/Koushin/releases/latest";
   const deepLink = code ? `koushin://join/${code}` : "";
   const body = code
-    ? `<p class="lead">You've been invited to a watch party</p>
+    ? `<h1><span class="chrome">You're invited to a watch party</span></h1>
+       <div class="label">Room code</div>
        <div class="code">${code}</div>
        <a class="btn" id="open" href="${deepLink}">Open in Koushin</a>
        <p class="hint">Nothing happened? In Koushin's tray menu choose <b>Watch party → Join a watch party…</b> and enter the code above.</p>
        <p class="hint">Don't have Koushin? <a href="${download}">Download it here</a>.</p>`
-    : `<p class="lead">This invite link isn't valid.</p>
+    : `<h1><span class="chrome">This invite link isn't valid</span></h1>
        <p class="hint">Ask your friend for a new link, or <a href="${download}">download Koushin</a>.</p>`;
+  // Same look as Koushin's own pages (web/pages.css).
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Koushin watch party${code ? " · " + code : ""}</title>
 <meta property="og:title" content="Join my Koushin watch party">
 <meta property="og:description" content="${code ? "Room " + code + " · Opens in Koushin" : "Koushin watch party"}">
 <style>
-  :root { color-scheme: light dark; --bg:#f6f6f8; --panel:#fff; --text:#17171c; --muted:#6b6b76; --line:#e6e6eb; --accent:#c0392b; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#111114; --panel:#1a1a1f; --text:#ececf1; --muted:#9a9aa6; --line:#2a2a31; --accent:#e0584a; } }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--text);
-         font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
-  main { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:36px 32px; max-width:420px; width:calc(100% - 40px); text-align:center; }
-  .brand { color:var(--accent); font-weight:700; font-size:12px; letter-spacing:.08em; text-transform:uppercase; }
-  .lead { font-size:17px; font-weight:600; margin:8px 0 18px; }
-  .code { font:600 30px/1 ui-monospace,"Cascadia Mono",Consolas,monospace; letter-spacing:.08em; padding:14px; border:1px dashed var(--line); border-radius:10px; margin-bottom:20px; user-select:all; }
-  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; padding:10px 22px; border-radius:10px; }
-  .hint { color:var(--muted); font-size:13px; margin:16px 0 0; }
-  .hint a { color:inherit; }
+  :root { color-scheme: dark; --wide: Bahnschrift, "Arial Narrow", "Segoe UI", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; overflow-x:hidden; display:grid; place-items:center; padding:48px 20px; isolation:isolate; color:#eef2f6;
+         background:#07080b radial-gradient(60vw 60vw at 85% 0, #10151c, transparent) no-repeat;
+         font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif; }
+  main { position:relative; width:100%; max-width:480px; padding:44px 32px; text-align:center; border:1px solid rgba(255,255,255,.13); border-radius:20px;
+         background:linear-gradient(160deg,rgba(27,31,38,.95),rgba(10,12,16,.96)); box-shadow:0 24px 64px rgba(0,0,0,.5); }
+  main::before { content:""; position:absolute; z-index:-1; top:-170px; right:-160px; width:500px; height:500px; background:url(${BLOB}) center/contain no-repeat; pointer-events:none; }
+  .brand, .label { font-family:var(--wide); font-weight:600; font-size:12px; letter-spacing:.24em; text-transform:uppercase; color:#a3adb9; }
+  h1 { font:700 clamp(38px,9vw,52px)/1 var(--wide); font-stretch:condensed; letter-spacing:-.015em; text-wrap:balance; margin:14px 0 28px; }
+  .chrome { background:linear-gradient(180deg,#fff 0%,#dfe6ee 26%,#8e99a6 45%,#4a5461 51%,#a3aebb 60%,#f3f7fb 80%,#c3ccd6 100%);
+            -webkit-background-clip:text; background-clip:text; color:transparent; -webkit-box-decoration-break:clone; box-decoration-break:clone; }
+  .code { font:600 34px/1.2 var(--wide); letter-spacing:.14em; text-indent:.14em; padding:14px; margin:10px 0 24px; border:1px solid rgba(255,255,255,.2); border-radius:12px; background:rgba(0,0,0,.4); user-select:all; }
+  .btn { display:block; border-radius:99px; padding:13px 28px; background:linear-gradient(180deg,#fff,#e2e8ef 45%,#b9c3ce); color:#0b0e12; text-decoration:none; font-weight:700; font-size:16px; box-shadow:inset 0 1px 0 #fff,0 8px 24px rgba(0,0,0,.4); }
+  .btn:hover { filter:brightness(1.06); }
+  .hint { color:#a3adb9; font-size:14px; margin:18px 0 0; }
+  .hint a { color:#eef2f6; }
+  :focus-visible { outline:2px solid #b8f3ff; outline-offset:2px; }
+  @media (max-width:960px) { main { padding:36px 20px; } main::before { top:-108px; right:-120px; width:310px; height:310px; } }
+  @media (forced-colors:active) { .chrome { background:none; color:CanvasText; } }
 </style></head>
 <body><main><div class="brand">Koushin</div>${body}</main>
 ${code ? `<script>setTimeout(function(){ location.href = ${JSON.stringify(deepLink)}; }, 300);</script>` : ""}

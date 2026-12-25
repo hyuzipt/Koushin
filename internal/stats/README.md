@@ -1,8 +1,7 @@
 # Koushin statistics (developer notes)
 
-Koushin records local, encrypted statistics about how it's used. They are the
-groundwork for a future yearly recap ("Koushin Wrapped"); nothing in the app
-shows them yet. This file explains how the system works, what it records, and
+Koushin records local, encrypted statistics about how it's used. They are
+used for the yearly recap, Koushin Wrapped (`wrapped.go`). This file explains how the system works, what it records, and
 what it deliberately does **not** know.
 
 Nothing here leaves the computer: no cloud storage, no analytics services, no
@@ -156,8 +155,8 @@ analysis; no external skip-time services.
 |--------|------------|------|
 | `chapters` | high | a chapter titled Opening/OP/Intro (or Ending/ED/Credits): ≥ 70% of it played = watched; ≤ 30% played and jumped over (or, for the ED, stopped at it) = skipped |
 | `played` | high | OP: the first 10 min (or half the episode) played without a gap = watched, wherever the OP is. ED: playback reached the last 20 s with no gap in the last 4 min (or quarter) = watched |
-| `pattern` | medium (3+ episodes), low (2) | the user's own habits in the same show: a 60–150 s jump starting at a similar position (± 45 s, length ± 30 s) in several episodes = OP/ED skipped; stopping a similar time (60–240 s, ± 20 s) before the end of several completed episodes = ED skipped. Quick seeks in a row (≤ 5 s apart) are one jump. One episode alone is never a skip |
-| (none) | – | unknown |
+| `pattern` | medium (3+ episodes), low (2) | the user's own habits in the same show: a 60-150 s jump starting at a similar position (± 45 s, length ± 30 s) in several episodes = OP/ED skipped; stopping a similar time (60-240 s, ± 20 s) before the end of several completed episodes = ED skipped. Quick seeks in a row (≤ 5 s apart) are one jump. One episode alone is never a skip |
+| (none) | - | unknown |
 
 Careful cases are covered by tests: cold opens, episode 1 without an OP,
 post-credits scenes, next-episode previews (stopping ~30 s before the end is

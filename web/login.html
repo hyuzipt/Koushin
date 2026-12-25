@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koushin · AniList Login</title>
+<style>
+/*pages.css*/
+  .panel { text-align: center; padding: 48px 32px; }
+  h1 { font-size: clamp(40px, 8vw, 56px); }
+</style>
+</head>
+<body>
+<main class="page solo">
+  <div class="panel" role="status">
+    <div class="eyebrow">Koushin · AniList</div>
+    <h1><span class="chrome" id="title">Completing login…</span></h1>
+    <p class="sub" id="status">Processing authentication…</p>
+  </div>
+</main>
+
+<script>
+(() => {
+  const show = (title, text) => {
+    document.getElementById('title').textContent = title;
+    document.getElementById('status').textContent = text;
+  };
+  const submit = (body) => fetch('/submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  // The access token is in the URL fragment (after #).
+  const hash = location.hash.slice(1);
+  if (!hash) { show('Login failed', 'No authentication data found. Please try again.'); return; }
+
+  const params = new URLSearchParams(hash);
+  const token = params.get('access_token');
+  const error = params.get('error');
+
+  if (error) {
+    show('Login failed', 'Authentication failed: ' + error);
+    submit({ error }).catch(() => {});
+    return;
+  }
+  if (!token) { show('Login failed', 'No access token found. Please try again.'); return; }
+
+  submit({ token }).then((res) => {
+    if (!res.ok) { show('Login failed', 'Please try again.'); return; }
+    show('Login successful', 'You can close this window.');
+    setTimeout(() => window.close(), 1500);
+  }).catch((err) => show('Login failed', 'Error: ' + err.message));
+})();
+</script>
+</body>
+</html>

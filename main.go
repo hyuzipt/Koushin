@@ -72,7 +72,11 @@ type playbackSnapshot struct {
 func main() {
 	// Single-instance guard: a second copy hands its invite link (if any) to
 	// the running one and exits.
-	autostart, link := parseArgs(os.Args[1:])
+	args, exit := wrappedFlags(os.Args[1:]) // before the guard: a preview runs beside Koushin
+	if exit {
+		return
+	}
+	autostart, link := parseArgs(args)
 	ln, err := net.Listen("tcp", instanceAddr)
 	if err != nil && hasArg(os.Args[1:], updatedFlag) {
 		// Started by an update: the old version is still closing.
@@ -176,6 +180,7 @@ func run(ctx context.Context, cfg Config) {
 
 	defer statsViewerEnd("app-exit")
 	for ctx.Err() == nil {
+		wrappedTick(ctx)
 		if partyViewing() {
 			partyApplyViewerPresence(ctx, cfg, mgr)
 			sleepCtx(ctx, 500*time.Millisecond)
@@ -511,6 +516,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			}
 
 		case <-mpvTicker.C:
+			wrappedTick(ctx)
 			if partyViewing() {
 				partyApplyViewerPresence(ctx, cfg, mgr)
 				continue

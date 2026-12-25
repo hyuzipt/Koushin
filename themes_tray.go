@@ -1,7 +1,7 @@
 package main
 
 // themes_tray.go shows the opening/ending of the episode being watched in
-// the tray menu ("OP: <song> – <artist>"), from the AnimeThemes lookup made
+// the tray menu ("OP: <song> - <artist>"), from the AnimeThemes lookup made
 // once when the anime is identified. Clicking one opens its AnimeThemes page.
 
 import (
@@ -49,7 +49,7 @@ func addThemeMenu() {
 				themeMenu.mu.Unlock()
 				if t.URL != "" {
 					statsFeature("animethemes." + strings.ToLower(t.Type))
-					openBrowser(t.URL)
+					openBrowser(workingThemeURL(context.Background(), t, loadConfig().UserAgent))
 				}
 			}
 		}(i, item)
@@ -144,7 +144,7 @@ func fitThemes(list []episodeTheme) []episodeTheme {
 func themeLabel(prefix string, t episodeTheme) string {
 	s := prefix + ": " + firstNonEmpty(t.Song, "(unknown song)")
 	if t.Artist != "" {
-		s += " – " + t.Artist
+		s += " - " + t.Artist
 	}
 	return s
 }

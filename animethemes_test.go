@@ -92,13 +92,68 @@ func TestThemesForEpisode(t *testing.T) {
 	}
 	// Versions link to their own page.
 	op := &atAnime{URL: "https://animethemes.moe/anime/one_piece", Themes: []atTheme{
-		{ID: 1, Type: "OP", Slug: "OP1", Entries: []atEntry{{Version: 1, Episodes: "1-47"}, {Version: 2, Episodes: "1000"}}},
+		{ID: 1, Type: "OP", Slug: "OP1", Entries: []atEntry{{Version: 1, Episodes: "1-47", Page: "OP1-NCBD1080"}, {Version: 2, Episodes: "1000", Page: "OP1v2"}, {Version: 3, Episodes: "1001"}}},
+		{ID: 2, Type: "ED", Slug: "ED1", Entries: []atEntry{{Version: 1, Episodes: "2000"}}},
 	}}
 	if got := themesForEpisode(op, "1000", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1v2" {
 		t.Fatalf("version link: %+v", got)
 	}
-	if got := themesForEpisode(op, "3", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1" {
+	if got := themesForEpisode(op, "3", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
 		t.Fatalf("link: %+v", got)
+	}
+	// No video for the episode's version: another version's page.
+	if got := themesForEpisode(op, "1001", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
+		t.Fatalf("version without a video: %+v", got)
+	}
+	// No video at all: the anime's page, never a link to nothing.
+	if got := themesForEpisode(op, "2000", 0); len(got) != 1 || got[0].URL != op.URL {
+		t.Fatalf("theme without a video: %+v", got)
+	}
+}
+
+// The names of real pages on animethemes.moe.
+func TestThemePage(t *testing.T) {
+	bd, tv := atVideo{Tags: "NCBD1080", Priority: 60}, atVideo{Priority: 20}
+	cases := []struct {
+		got, want string
+	}{
+		{themePage("OP", 2, 1, "", []atVideo{bd}), "OP2-NCBD1080"},       // Sword Art Online, episode 15
+		{themePage("OP", 2, 2, "", []atVideo{bd}), "OP2v2-NCBD1080"},     // Sword Art Online, episode 18
+		{themePage("OP", 1, 2, "", []atVideo{tv, bd}), "OP1v2-NCBD1080"}, // Jujutsu Kaisen
+		{themePage("OP", 14, 1, "", []atVideo{{Tags: "Lyrics", Priority: 19}, tv}), "OP14"},
+		{themePage("OP", 1, 1, "EN", []atVideo{{Tags: "DVD480", Priority: 50}}), "OP1-EN-DVD480"},
+		{themePage("ED", 7, 0, "ShounenHen", []atVideo{tv}), "ED7-ShounenHen"},
+		{themePage("OP", 1, 1, "", nil), ""},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+// A click never opens a page that AnimeThemes says doesn't exist.
+func TestWorkingThemeURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("method %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/a/gone":
+			w.WriteHeader(http.StatusNotFound)
+		case "/a/down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	anime := srv.URL + "/a"
+	for page, want := range map[string]string{"/ok": anime + "/ok", "/gone": anime, "/down": anime + "/down", "": anime} {
+		if got := workingThemeURL(context.Background(), episodeTheme{URL: anime + page, AnimeURL: anime}, "koushin/test"); got != want {
+			t.Errorf("%q: got %q, want %q", page, got, want)
+		}
+	}
+	srv.Close() // offline: the theme's page, not an error
+	if got := workingThemeURL(context.Background(), episodeTheme{URL: anime + "/ok", AnimeURL: anime}, "koushin/test"); got != anime+"/ok" {
+		t.Errorf("offline: %q", got)
 	}
 }
 
@@ -114,7 +169,7 @@ func TestFitThemesAndMenuText(t *testing.T) {
 	if got := fitThemes(many); len(got) != 2 {
 		t.Fatalf("placed ones should be kept: %v", got)
 	}
-	if got := menuText("OP: Rock & Roll – A & B"); got != "OP: Rock && Roll – A && B" {
+	if got := menuText("OP: Rock & Roll - A & B"); got != "OP: Rock && Roll - A && B" {
 		t.Fatalf("menuText: %q", got)
 	}
 	if got := []rune(menuText(strings.Repeat("x", 200))); len(got) != 70 {
@@ -129,9 +184,9 @@ const bocchiResponse = `{"data":{"findAnimeByExternalSite":[
    "song":{"title":{"romaji":"Seishun Complex","native":null},"performances":[
     {"alias":null,"relevance":2,"artist":{"name":{"main":"Kessoku Band"}}},
     {"alias":null,"relevance":1,"artist":{"name":{"main":"Kessoku Band"}}}]},
-   "animethemeentries":[{"version":1,"episodes":"1-7, 9-11"}]},
+   "animethemeentries":[{"version":1,"episodes":"1-7, 9-11","videos":{"nodes":[{"tags":null,"priority":20},{"tags":"NCBD1080","priority":60}]}}]},
    {"id":99,"type":"ED","sequence":1,"slug":"","group":{"slug":"dub"},"song":null,
-   "animethemeentries":[{"version":1,"episodes":null}]}]}]}}`
+   "animethemeentries":[{"version":1,"episodes":null,"videos":{"nodes":[]}}]}]}]}}`
 
 func withTestThemes(t *testing.T, h http.HandlerFunc) {
 	t.Helper()
@@ -175,10 +230,10 @@ func TestFetchAnimeThemes(t *testing.T) {
 		t.Fatalf("parsed: %+v", a)
 	}
 	op, ed := a.Themes[0], a.Themes[1]
-	if op.Song != "Seishun Complex" || op.Artist != "Kessoku Band" || op.Entries[0].Episodes != "1-7, 9-11" {
+	if op.Song != "Seishun Complex" || op.Artist != "Kessoku Band" || op.Entries[0].Episodes != "1-7, 9-11" || op.Entries[0].Page != "OP1-NCBD1080" {
 		t.Fatalf("op: %+v", op)
 	}
-	if ed.Slug != "ED1" || !ed.Group || ed.Entries[0].Episodes != "" {
+	if ed.Slug != "ED1" || !ed.Group || ed.Entries[0].Episodes != "" || ed.Entries[0].Page != "" {
 		t.Fatalf("ed: %+v", ed)
 	}
 	// Cached: no second request.
