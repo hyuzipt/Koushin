@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"koushin/internal/stats"
+	"koushin/internal/wrapped"
 	"os"
 	"os/signal"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	"github.com/getlantern/systray"
 )
 
-//go:embed koushin.ico
+//go:embed assets/koushin.ico
 var iconICO []byte
 
 const trayTitleBase = "Koushin"
@@ -309,7 +310,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	warnFiller, runOnStartup := store.WarnFiller, store.RunOnStartup
 	store.mu.RUnlock()
 
-	addWrappedMenu(ctx) // "Koushin Wrapped <year>": hidden until that year's Wrapped is ready
+	wrapped.AddMenu(ctx) // "Koushin Wrapped <year>": hidden until that year's Wrapped is ready
 	menuDiscordRPC = systray.AddMenuItemCheckbox("Enable Discord Rich Presence",
 		"Toggle Discord Rich Presence updates (tray + AniList still work)", rpcOn)
 	menuToggleProfile = systray.AddMenuItemCheckbox("Show AniList profile in Discord RPC",

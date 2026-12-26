@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_opening.go is the music of "guess the opening": it picks an
+// opening.go is the music of "guess the opening": it picks an
 // opening from the year's shows on AnimeThemes, and keeps its audio on this
 // computer for as long as Wrapped can be opened.
 //
@@ -212,14 +212,14 @@ func pickOpening(ctx context.Context, in *wrappedInputs, ua string) (*wrappedOpe
 	var silent *wrappedOpening
 	var failed error
 	for _, s := range shows[:min(openingLookups, len(shows))] {
-		a, err := getAnimeThemes(ctx, s.aniID, ua)
+		themes, err := app.Themes(ctx, s.aniID, ua)
 		if err != nil {
 			failed = err
 			if ctx.Err() != nil {
 				return nil, err
 			}
 		}
-		op := openingOf(s, a)
+		op := openingOf(s, themes)
 		if op == nil {
 			continue
 		}
@@ -235,28 +235,19 @@ func pickOpening(ctx context.Context, in *wrappedInputs, ua string) (*wrappedOpe
 
 // openingOf picks a show's opening for the game, or nil when it has none
 // whose title and artist keep the answer secret.
-func openingOf(s openingShow, a *atAnime) *wrappedOpening {
+func openingOf(s openingShow, themes []Theme) *wrappedOpening {
 	var res *wrappedOpening
 	if t := s.theme; t != nil && !givesAway(s.titles, t.Theme.Song, t.Theme.Artist) {
 		res = &wrappedOpening{AniID: s.aniID, Slug: t.Theme.Slug, Song: t.Theme.Song, Artist: t.Theme.Artist}
 	}
-	if a == nil {
-		return res
-	}
-	for _, t := range a.Themes {
+	for _, t := range themes {
 		if t.Type != "OP" || t.Group || t.Song == "" || givesAway(s.titles, t.Song, t.Artist) {
 			continue
 		}
 		if s.theme != nil && t.ID != s.theme.Theme.ID {
 			continue
 		}
-		op := &wrappedOpening{AniID: s.aniID, Slug: t.Slug, Song: t.Song, Artist: t.Artist}
-		for _, e := range t.Entries {
-			if e.Audio != "" {
-				op.Audio = e.Audio
-				break
-			}
-		}
+		op := &wrappedOpening{AniID: s.aniID, Slug: t.Slug, Song: t.Song, Artist: t.Artist, Audio: t.Audio}
 		if op.Audio != "" {
 			return op
 		}
@@ -288,8 +279,8 @@ func givesAway(titles []string, song, artist string) bool {
 
 var errAudioMissing = errors.New("audio not found")
 
-// allowedAudioHost reports whether an audio address may be fetched.
-func allowedAudioHost(raw string) bool {
+// AllowedAudioHost reports whether an audio address may be fetched.
+func AllowedAudioHost(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Host, "a.animethemes.moe")
 }
@@ -297,7 +288,7 @@ func allowedAudioHost(raw string) bool {
 var openingClient = &http.Client{
 	Timeout: 3 * time.Minute,
 	CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !allowedAudioHost(r.URL.String()) {
+		if len(via) >= 5 || !AllowedAudioHost(r.URL.String()) {
 			return errors.New("unexpected redirect")
 		}
 		return nil
@@ -306,7 +297,7 @@ var openingClient = &http.Client{
 
 // downloadOpening gets an opening's audio.
 func downloadOpening(ctx context.Context, raw, ua string) ([]byte, error) {
-	if !allowedAudioHost(raw) {
+	if !AllowedAudioHost(raw) {
 		return nil, errAudioMissing
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)

@@ -1,6 +1,6 @@
 //go:build release && !wrappedtest
 
-package main
+package wrapped
 
 const wrappedTestBuild = false
 

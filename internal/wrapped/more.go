@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_more.go builds the pages made from the details of the year: the
+// more.go builds the pages made from the details of the year: the
 // AniList ones (calendar, fastest finish, tags, crew…) and Koushin's own
 // habits (speed, pauses, openings…). Every section stays nil when there
 // isn't enough data for it, and its page is then skipped.

@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_anilist.go fetches what Wrapped needs from AniList, once per year.
+// anilist.go fetches what Wrapped needs from AniList, once per year.
 //
 // AniList is currently limited to 30 requests/min, and Koushin's own limiter
 // only reacts to a 429 (which then pauses live progress syncing too). So

@@ -1,7 +1,7 @@
 {
   "RT_GROUP_ICON": {
     "APP": {
-      "0000": "../koushin.ico"
+      "0000": "../assets/koushin.ico"
     }
   },
   "RT_MANIFEST": {

@@ -1,9 +1,9 @@
 //go:build !release || wrappedtest
 
-package main
+package wrapped
 
-// wrapped_trial.go: a test Wrapped, before the real one. For development only:
-// public releases are built without this file (see wrapped_trial_release.go).
+// trial.go: a test Wrapped, before the real one. For development only:
+// public releases are built without this file (see trial_release.go).
 // Build a copy that has it with .\build.ps1 -WrappedTest, then:
 //
 //	Koushin-test.exe --wrapped-test         make (or reopen) a test Wrapped of
@@ -34,7 +34,7 @@ import (
 	"koushin/internal/stats"
 )
 
-// wrappedTestBuild is false in public releases (wrapped_trial_release.go).
+// wrappedTestBuild is false in public releases (trial_release.go).
 const wrappedTestBuild = true
 
 const wrappedTestTitle = "Koushin Wrapped (test)"
@@ -68,7 +68,7 @@ func wrappedTest() {
 		messageBox(wrappedTestTitle, "A test Wrapped needs a test build (.\\build.ps1 -WrappedTest): development builds have statistics off.\n\nIn a development build, use --wrapped-preview instead.", mbOK|mbIconError)
 		return
 	}
-	store.Load()
+	app.LoadAccount()
 	wrappedOpeningWait = 0 // a test opens right away, with or without the audio
 	now := time.Now()
 	year, dir := now.Year(), wrappedTestDir()

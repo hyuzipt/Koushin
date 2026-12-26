@@ -1,8 +1,8 @@
 //go:build !release
 
-package main
+package wrapped
 
-// wrapped_preview_dev.go: preview data for Koushin Wrapped (development
+// preview_dev.go: preview data for Koushin Wrapped (development
 // builds only). Development builds have statistics off, so the page is
 // developed against fixtures:
 //
@@ -171,7 +171,7 @@ func wrappedPreviewLive(user string) (*wrappedBundle, error) {
 	if !ok {
 		year, dates = now.Year(), wrappedDatesFor(now.Year())
 	}
-	ua := loadConfig().UserAgent
+	ua := app.UserAgent()
 	p := newALPacer(ua)
 	al, err := fetchWrappedAniList(ctx, p, "", 0, user, year, dates, now.Location())
 	if err != nil {

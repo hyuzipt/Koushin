@@ -1,4 +1,4 @@
-package main
+package wrapped
 
 import (
 	"context"
@@ -25,9 +25,7 @@ func fakeAniList(t *testing.T, reply func(n int, w http.ResponseWriter, vars map
 		reply(n, w, body.Variables)
 	}))
 	reset := func() {
-		anilistLimit.mu.Lock()
-		anilistLimit.until = time.Time{}
-		anilistLimit.mu.Unlock()
+		testPausedUntil = time.Time{}
 	}
 	reset()
 	t.Cleanup(func() { srv.Close(); reset() })

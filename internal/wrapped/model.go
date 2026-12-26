@@ -1,11 +1,11 @@
-package main
+package wrapped
 
-// wrapped_model.go is the data model of Koushin Wrapped: one JSON document
+// model.go is the data model of Koushin Wrapped: one JSON document
 // per year, built by Go and frozen. The page for a year only reads this
 // document (it never calls AniList or AnimeThemes itself).
 //
 // The model holds facts, not pages. A section is present only when there is
-// enough data for it (the thresholds live in Go, see wrapped_build.go), so
+// enough data for it (the thresholds live in Go, see build.go), so
 // the page simply skips what's missing. Missing means "no data"; a 0 is a
 // real zero.
 //
@@ -110,7 +110,7 @@ type wNumbers struct {
 }
 
 // wRank is how the year compares with other AniList users: Top 5 means more
-// than about 95% of them. Rough on purpose (see wrapped_rank.go); 0 = not in
+// than about 95% of them. Rough on purpose (see rank.go); 0 = not in
 // the top half, or no data.
 type wRank struct {
 	Source   string `json:"source"`

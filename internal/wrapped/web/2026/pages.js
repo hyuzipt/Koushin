@@ -334,7 +334,7 @@
     ]);
   }
 
-  // Compared with other AniList users (rough steps, see wrapped_rank.go).
+  // Compared with other AniList users (rough steps, see rank.go).
   function pRank() {
     const r = D.rank;
     if (!r) return null;

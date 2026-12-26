@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_rank.go: "Top X% of anime fans", how the year compares with other
+// rank.go: "Top X% of anime fans", how the year compares with other
 // AniList users.
 //
 // AniList has no such numbers, so the table below comes from a one-time

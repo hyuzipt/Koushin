@@ -1,4 +1,4 @@
-package main
+package wrapped
 
 import (
 	"context"
@@ -192,24 +192,15 @@ func TestPrepareWrappedOpening(t *testing.T) {
 	openingClient = &http.Client{Transport: rewriteHost{srv.Client().Transport, strings.TrimPrefix(srv.URL, "https://")}}
 	defer func() { openingClient = oldClient }()
 
-	// Every show is known in the cache, so AnimeThemes itself isn't asked.
-	themesCache.mu.Lock()
-	oldCache, oldLoaded := themesCache.byID, themesCache.loaded
-	themesCache.byID, themesCache.loaded = map[int]*atAnime{}, true
+	// Every show has an opening.
 	for _, s := range openingShows(&in) {
 		id := 1
 		if s.theme != nil {
 			id = s.theme.Theme.ID
 		}
-		themesCache.byID[s.aniID] = &atAnime{AniID: s.aniID, URL: "https://animethemes.moe/anime/x", Fetched: time.Now(),
-			Themes: []atTheme{{ID: id, Type: "OP", Slug: "OP1", Song: "A Song", Entries: []atEntry{{Audio: "https://a.animethemes.moe/X-OP1.ogg"}}}}}
+		testThemes[s.aniID] = []Theme{{ID: id, Type: "OP", Slug: "OP1", Song: "A Song", Audio: "https://a.animethemes.moe/X-OP1.ogg"}}
 	}
-	themesCache.mu.Unlock()
-	defer func() {
-		themesCache.mu.Lock()
-		themesCache.byID, themesCache.loaded = oldCache, oldLoaded
-		themesCache.mu.Unlock()
-	}()
+	defer func() { testThemes = map[int][]Theme{} }()
 
 	ctx := context.Background()
 	if err := prepareWrappedOpening(ctx, dir, &in, "t"); err == nil {

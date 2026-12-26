@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"koushin/internal/stats"
+	"koushin/internal/wrapped"
 
 	"github.com/5rahim/habari"
 	"github.com/natefinch/npipe"
@@ -70,9 +71,10 @@ type playbackSnapshot struct {
 }
 
 func main() {
+	setupWrapped()
 	// Single-instance guard: a second copy hands its invite link (if any) to
 	// the running one and exits.
-	args, exit := wrappedFlags(os.Args[1:]) // before the guard: a preview runs beside Koushin
+	args, exit := wrapped.Flags(os.Args[1:]) // before the guard: a preview runs beside Koushin
 	if exit {
 		return
 	}
@@ -180,7 +182,7 @@ func run(ctx context.Context, cfg Config) {
 
 	defer statsViewerEnd("app-exit")
 	for ctx.Err() == nil {
-		wrappedTick(ctx)
+		wrapped.Tick(ctx)
 		if partyViewing() {
 			partyApplyViewerPresence(ctx, cfg, mgr)
 			sleepCtx(ctx, 500*time.Millisecond)
@@ -516,7 +518,7 @@ func runLoop(ctx context.Context, cfg Config, mpv *mpvClient, mgr *discordManage
 			}
 
 		case <-mpvTicker.C:
-			wrappedTick(ctx)
+			wrapped.Tick(ctx)
 			if partyViewing() {
 				partyApplyViewerPresence(ctx, cfg, mgr)
 				continue

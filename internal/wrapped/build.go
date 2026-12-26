@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_build.go turns the fetched AniList data and Koushin's own
+// build.go turns the fetched AniList data and Koushin's own
 // statistics into the Wrapped data model. It's pure (no network, no clock):
 // everything comes in through wrappedInputs, so it's tested with fixtures.
 //

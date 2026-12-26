@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"koushin/internal/stats"
+	"koushin/internal/wrapped"
 )
 
 var animeThemesGQLURL = "https://graphql.animethemes.moe/" // a variable for tests
@@ -392,7 +393,7 @@ func themePage(typ string, seq, version int, group string, videos []atVideo) str
 func themeAudio(videos []atVideo) string {
 	best, link := 0, ""
 	for _, v := range videos {
-		if v.Audio != nil && allowedAudioHost(v.Audio.Link) && (link == "" || v.Priority > best) {
+		if v.Audio != nil && wrapped.AllowedAudioHost(v.Audio.Link) && (link == "" || v.Priority > best) {
 			best, link = v.Priority, v.Audio.Link
 		}
 	}

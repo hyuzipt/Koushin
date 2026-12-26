@@ -1,6 +1,6 @@
-package main
+package wrapped
 
-// wrapped_dates.go is the per-year date table for Koushin Wrapped.
+// dates.go is the per-year date table for Koushin Wrapped.
 //
 // Each Wrapped covers its own year only. For year Y:
 //   - data counts from 1 Jan Y 00:00 up to the cutoff 00:00 (local time);
