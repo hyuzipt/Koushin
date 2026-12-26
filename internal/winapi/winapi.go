@@ -1,4 +1,4 @@
-package main
+package winapi
 
 // Native Windows API helpers.
 //
@@ -17,6 +17,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"koushin/internal/util"
 )
 
 var (
@@ -155,11 +157,11 @@ func createShortcut(lnkPath, target, workDir, description string) error {
 	})
 }
 
-// openBrowser opens a web address in the default browser.
-func openBrowser(u string) {
+// OpenBrowser opens a web address in the default browser.
+func OpenBrowser(u string) {
 	lower := strings.ToLower(u)
 	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
-		logAppend("browser: refusing to open non-web address")
+		util.Log("browser: refusing to open non-web address")
 		return
 	}
 	go func() {
@@ -175,13 +177,13 @@ func openBrowser(u string) {
 			return err
 		})
 		if err != nil {
-			logAppend("browser: could not open link: ", err.Error())
+			util.Log("browser: could not open link: ", err.Error())
 		}
 	}()
 }
 
-// copyToClipboard puts text on the Windows clipboard.
-func copyToClipboard(text string) error {
+// CopyToClipboard puts text on the Windows clipboard.
+func CopyToClipboard(text string) error {
 	u16, err := windows.UTF16FromString(text)
 	if err != nil {
 		return err

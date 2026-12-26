@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"net/http"
@@ -8,24 +8,24 @@ import (
 	"time"
 )
 
-const appVersion = "0.4.0"
+const Version = "0.4.0"
 
 const (
-	githubOwner = "hyuzipt"
-	githubRepo  = "Koushin"
+	GitHubOwner = "hyuzipt"
+	GitHubRepo  = "Koushin"
 )
 
 const (
-	anilistClientID      = "31833"
+	AniListClientID      = "31833"
 	discordAppID         = "1434412611411120198"
-	suwayomiDiscordAppID = "1485726894795133021"
+	SuwayomiDiscordAppID = "1485726894795133021"
 
-	localLoginAddr = "127.0.0.1:45124"
+	LocalLoginAddr = "127.0.0.1:45124"
 
 	// defaultRelayURL is the watch party relay (see relay/README.md).
 	defaultRelayURL = "https://koushin-relay.hyuzi.workers.dev"
 
-	anilistGQLURL = "https://graphql.anilist.co"
+	AniListGQLURL = "https://graphql.anilist.co"
 )
 
 type Config struct {
@@ -38,16 +38,16 @@ type Config struct {
 	RelayURL             string
 }
 
-// loadConfig builds the runtime config from defaults and optional
+// Load builds the runtime config from defaults and optional
 // environment overrides (MPV_PIPE, POLL_MS, HTTP_USER_AGENT,
 // SUWAYOMI_DISCORD_APP_ID, KOUSHIN_RELAY_URL).
-func loadConfig() Config {
+func Load() Config {
 	cfg := Config{
 		DiscordAppID:         discordAppID,
-		SuwayomiDiscordAppID: suwayomiDiscordAppID,
+		SuwayomiDiscordAppID: SuwayomiDiscordAppID,
 		MpvPipe:              `\\.\pipe\mpv-pipe`,
 		PollInterval:         250 * time.Millisecond,
-		UserAgent:            "koushin/" + appVersion + " (+https://github.com/" + githubOwner + "/" + githubRepo + ")",
+		UserAgent:            "koushin/" + Version + " (+https://github.com/" + GitHubOwner + "/" + GitHubRepo + ")",
 		SmallImage:           "anilist",
 		RelayURL:             defaultRelayURL,
 	}
@@ -71,4 +71,4 @@ func loadConfig() Config {
 	return cfg
 }
 
-var httpClient = &http.Client{Timeout: 10 * time.Second}
+var HTTPClient = &http.Client{Timeout: 10 * time.Second}

@@ -6,7 +6,7 @@
 #
 # The script also refreshes the exe's Windows resources (icon, version
 # information, manifest) from winres\winres.json with the version in
-# config.go, so the file properties always match the release.
+# internal\config\config.go, so the file properties always match the release.
 #
 # Usage:  .\build.ps1            release build (needs the key file)
 #         .\build.ps1 -Dev       development build (statistics off)
@@ -29,10 +29,10 @@ if (Test-Path "koushin.syso") {
     exit 1
 }
 
-# Version from config.go, e.g. const appVersion = "0.3.4"
-$match = Select-String -Path "config.go" -Pattern 'const appVersion = "([0-9.]+)"'
+# Version from internal\config\config.go, e.g. const Version = "0.3.4"
+$match = Select-String -Path "internal\config\config.go" -Pattern 'const Version = "([0-9.]+)"'
 if (-not $match) {
-    Write-Host "Couldn't find appVersion in config.go." -ForegroundColor Red
+    Write-Host "Couldn't find Version in internal\config\config.go." -ForegroundColor Red
     exit 1
 }
 $version = $match.Matches[0].Groups[1].Value

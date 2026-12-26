@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"encoding/json"
@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"koushin/internal/util"
 )
 
 // authStore holds the AniList session and every user setting. It is
 // persisted to auth.json in the app data folder.
 type authStore struct {
-	mu   sync.RWMutex
+	Mu   sync.RWMutex
 	Path string
 
 	AccessToken     string
@@ -57,23 +59,12 @@ func boolOr(p *bool, def bool) bool {
 	return *p
 }
 
-func appDataDir() string {
-	base, _ := os.UserConfigDir()
-	if base == "" {
-		base = filepath.Join(os.TempDir(), "Koushin")
-	} else {
-		base = filepath.Join(base, "Koushin")
-	}
-	_ = os.MkdirAll(base, 0700)
-	return base
-}
-
-func (a *authStore) file() string { return filepath.Join(a.Path, "auth.json") }
+func (a *authStore) File() string { return filepath.Join(a.Path, "auth.json") }
 
 func (a *authStore) Load() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	b, err := os.ReadFile(a.file())
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	b, err := os.ReadFile(a.File())
 	if err != nil {
 		return
 	}
@@ -96,7 +87,7 @@ func (a *authStore) Load() {
 }
 
 func (a *authStore) Save() {
-	a.mu.RLock()
+	a.Mu.RLock()
 	f := authFile{
 		AccessToken:     a.AccessToken,
 		Username:        a.Username,
@@ -112,44 +103,44 @@ func (a *authStore) Save() {
 		PartyShareAniList: &a.PartyShareAniList,
 	}
 	b, _ := json.MarshalIndent(f, "", "  ")
-	a.mu.RUnlock()
-	_ = os.WriteFile(a.file(), b, 0600)
+	a.Mu.RUnlock()
+	_ = os.WriteFile(a.File(), b, 0600)
 }
 
 // ClearAniList signs out of AniList. Other settings are left untouched.
 func (a *authStore) ClearAniList() {
-	a.mu.Lock()
+	a.Mu.Lock()
 	a.AccessToken = ""
 	a.Username = ""
 	a.UserID = 0
 	a.ShowAniProfile = false
-	a.mu.Unlock()
+	a.Mu.Unlock()
 	a.Save()
 }
 
-// toggle flips a boolean setting under the lock, saves, and returns the new value.
-func (a *authStore) toggle(field *bool) bool {
-	a.mu.Lock()
+// Toggle flips a boolean setting under the lock, saves, and returns the new value.
+func (a *authStore) Toggle(field *bool) bool {
+	a.Mu.Lock()
 	*field = !*field
 	on := *field
-	a.mu.Unlock()
+	a.Mu.Unlock()
 	a.Save()
 	return on
 }
 
-func (a *authStore) suwayomiEnabled() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+func (a *authStore) SuwayomiOn() bool {
+	a.Mu.RLock()
+	defer a.Mu.RUnlock()
 	return a.SuwayomiEnabled
 }
 
-func (a *authStore) warnFiller() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+func (a *authStore) WarnFillerOn() bool {
+	a.Mu.RLock()
+	defer a.Mu.RUnlock()
 	return a.WarnFiller
 }
 
-var store = &authStore{Path: appDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true, SuwayomiEnabled: true, PartySyncAniList: true, PartyShareAniList: true}
+var Store = &authStore{Path: util.AppDataDir(), WarnFiller: true, DiscordRPC: true, AniListTracking: true, SuwayomiEnabled: true, PartySyncAniList: true, PartyShareAniList: true}
 
 // overrideStore remembers manual "Select correct anime" picks, keyed by series.
 type overrideStore struct {
@@ -211,4 +202,4 @@ func (o *overrideStore) Set(key string, mediaID int) {
 	o.Save()
 }
 
-var overrides = &overrideStore{Path: appDataDir()}
+var Overrides = &overrideStore{Path: util.AppDataDir()}

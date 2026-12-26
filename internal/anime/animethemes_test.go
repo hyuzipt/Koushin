@@ -1,4 +1,4 @@
-package main
+package anime
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"koushin/internal/config"
 )
 
 func TestParseEpisodes(t *testing.T) {
@@ -37,16 +39,16 @@ func TestParseEpisodes(t *testing.T) {
 
 // bocchi mirrors AnimeThemes' data for Bocchi the Rock!: the OP isn't used
 // in episodes 8 and 12, and four EDs cover different episodes.
-var bocchi = &atAnime{AniID: 130003, URL: "https://animethemes.moe/anime/bocchi_the_rock", Themes: []atTheme{
-	{ID: 1, Type: "OP", Slug: "OP1", Song: "Seishun Complex", Artist: "Kessoku Band", Entries: []atEntry{{Version: 1, Episodes: "1-7, 9-11"}}},
-	{ID: 2, Type: "ED", Slug: "ED1", Song: "Distortion!!", Artist: "Kessoku Band", Entries: []atEntry{{Version: 1, Episodes: "1-3"}}},
-	{ID: 3, Type: "ED", Slug: "ED2", Song: "Karakara", Artist: "Kessoku Band", Entries: []atEntry{{Version: 1, Episodes: "4-7"}}},
-	{ID: 4, Type: "ED", Slug: "ED3", Song: "Nani ga Warui", Artist: "Kessoku Band", Entries: []atEntry{{Version: 1, Episodes: "8-11"}}},
-	{ID: 5, Type: "ED", Slug: "ED4", Song: "Korogaru Iwa, Kimi ni Asa ga Furu", Artist: "Kessoku Band", Entries: []atEntry{{Version: 1, Episodes: "12"}}},
-	{ID: 6, Type: "OP", Slug: "OP1-Dub", Group: true, Entries: []atEntry{{Version: 1, Episodes: "1-12"}}},
+var bocchi = &AnimeThemes{AniID: 130003, URL: "https://animethemes.moe/anime/bocchi_the_rock", Themes: []Theme{
+	{ID: 1, Type: "OP", Slug: "OP1", Song: "Seishun Complex", Artist: "Kessoku Band", Entries: []ThemeEntry{{Version: 1, Episodes: "1-7, 9-11"}}},
+	{ID: 2, Type: "ED", Slug: "ED1", Song: "Distortion!!", Artist: "Kessoku Band", Entries: []ThemeEntry{{Version: 1, Episodes: "1-3"}}},
+	{ID: 3, Type: "ED", Slug: "ED2", Song: "Karakara", Artist: "Kessoku Band", Entries: []ThemeEntry{{Version: 1, Episodes: "4-7"}}},
+	{ID: 4, Type: "ED", Slug: "ED3", Song: "Nani ga Warui", Artist: "Kessoku Band", Entries: []ThemeEntry{{Version: 1, Episodes: "8-11"}}},
+	{ID: 5, Type: "ED", Slug: "ED4", Song: "Korogaru Iwa, Kimi ni Asa ga Furu", Artist: "Kessoku Band", Entries: []ThemeEntry{{Version: 1, Episodes: "12"}}},
+	{ID: 6, Type: "OP", Slug: "OP1-Dub", Group: true, Entries: []ThemeEntry{{Version: 1, Episodes: "1-12"}}},
 }}
 
-func slugs(list []episodeTheme) string {
+func slugs(list []EpisodeTheme) string {
 	var s []string
 	for _, t := range list {
 		x := t.Slug
@@ -60,7 +62,7 @@ func slugs(list []episodeTheme) string {
 
 func TestThemesForEpisode(t *testing.T) {
 	cases := []struct {
-		a     *atAnime
+		a     *AnimeThemes
 		ep    string
 		total int
 		want  string
@@ -73,40 +75,40 @@ func TestThemesForEpisode(t *testing.T) {
 		// No episode number: every candidate, marked as not placed.
 		{bocchi, "", 12, "OP1? ED1? ED2? ED3? ED4?"},
 		// Ranges missing on AnimeThemes: candidates, not placed.
-		{&atAnime{URL: "https://animethemes.moe/anime/x", Themes: []atTheme{
-			{ID: 1, Type: "OP", Slug: "OP1", Entries: []atEntry{{Version: 1}}},
-			{ID: 2, Type: "OP", Slug: "OP2", Entries: []atEntry{{Version: 1, Episodes: "13-24"}}},
-			{ID: 3, Type: "ED", Slug: "ED1", Entries: []atEntry{{Version: 1, Episodes: "1-24"}}},
+		{&AnimeThemes{URL: "https://animethemes.moe/anime/x", Themes: []Theme{
+			{ID: 1, Type: "OP", Slug: "OP1", Entries: []ThemeEntry{{Version: 1}}},
+			{ID: 2, Type: "OP", Slug: "OP2", Entries: []ThemeEntry{{Version: 1, Episodes: "13-24"}}},
+			{ID: 3, Type: "ED", Slug: "ED1", Entries: []ThemeEntry{{Version: 1, Episodes: "1-24"}}},
 		}}, "3", 24, "OP1? ED1"},
 		// A movie: everything belongs to its one "episode".
-		{&atAnime{URL: "https://animethemes.moe/anime/m", Themes: []atTheme{
+		{&AnimeThemes{URL: "https://animethemes.moe/anime/m", Themes: []Theme{
 			{ID: 1, Type: "OP", Slug: "OP1"}, {ID: 2, Type: "ED", Slug: "ED1"},
 		}}, "", 1, "OP1 ED1"},
-		{&atAnime{Missing: true}, "1", 12, ""},
+		{&AnimeThemes{Missing: true}, "1", 12, ""},
 		{nil, "1", 12, ""},
 	}
 	for _, c := range cases {
-		if got := slugs(themesForEpisode(c.a, c.ep, c.total)); got != c.want {
+		if got := slugs(ThemesForEpisode(c.a, c.ep, c.total)); got != c.want {
 			t.Errorf("ep %q: got %q, want %q", c.ep, got, c.want)
 		}
 	}
 	// Versions link to their own page.
-	op := &atAnime{URL: "https://animethemes.moe/anime/one_piece", Themes: []atTheme{
-		{ID: 1, Type: "OP", Slug: "OP1", Entries: []atEntry{{Version: 1, Episodes: "1-47", Page: "OP1-NCBD1080"}, {Version: 2, Episodes: "1000", Page: "OP1v2"}, {Version: 3, Episodes: "1001"}}},
-		{ID: 2, Type: "ED", Slug: "ED1", Entries: []atEntry{{Version: 1, Episodes: "2000"}}},
+	op := &AnimeThemes{URL: "https://animethemes.moe/anime/one_piece", Themes: []Theme{
+		{ID: 1, Type: "OP", Slug: "OP1", Entries: []ThemeEntry{{Version: 1, Episodes: "1-47", Page: "OP1-NCBD1080"}, {Version: 2, Episodes: "1000", Page: "OP1v2"}, {Version: 3, Episodes: "1001"}}},
+		{ID: 2, Type: "ED", Slug: "ED1", Entries: []ThemeEntry{{Version: 1, Episodes: "2000"}}},
 	}}
-	if got := themesForEpisode(op, "1000", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1v2" {
+	if got := ThemesForEpisode(op, "1000", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1v2" {
 		t.Fatalf("version link: %+v", got)
 	}
-	if got := themesForEpisode(op, "3", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
+	if got := ThemesForEpisode(op, "3", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
 		t.Fatalf("link: %+v", got)
 	}
 	// No video for the episode's version: another version's page.
-	if got := themesForEpisode(op, "1001", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
+	if got := ThemesForEpisode(op, "1001", 0); len(got) != 1 || got[0].URL != "https://animethemes.moe/anime/one_piece/OP1-NCBD1080" {
 		t.Fatalf("version without a video: %+v", got)
 	}
 	// No video at all: the anime's page, never a link to nothing.
-	if got := themesForEpisode(op, "2000", 0); len(got) != 1 || got[0].URL != op.URL {
+	if got := ThemesForEpisode(op, "2000", 0); len(got) != 1 || got[0].URL != op.URL {
 		t.Fatalf("theme without a video: %+v", got)
 	}
 }
@@ -147,33 +149,13 @@ func TestWorkingThemeURL(t *testing.T) {
 	}))
 	anime := srv.URL + "/a"
 	for page, want := range map[string]string{"/ok": anime + "/ok", "/gone": anime, "/down": anime + "/down", "": anime} {
-		if got := workingThemeURL(context.Background(), episodeTheme{URL: anime + page, AnimeURL: anime}, "koushin/test"); got != want {
+		if got := WorkingThemeURL(context.Background(), EpisodeTheme{URL: anime + page, AnimeURL: anime}, "koushin/test"); got != want {
 			t.Errorf("%q: got %q, want %q", page, got, want)
 		}
 	}
 	srv.Close() // offline: the theme's page, not an error
-	if got := workingThemeURL(context.Background(), episodeTheme{URL: anime + "/ok", AnimeURL: anime}, "koushin/test"); got != anime+"/ok" {
+	if got := WorkingThemeURL(context.Background(), EpisodeTheme{URL: anime + "/ok", AnimeURL: anime}, "koushin/test"); got != anime+"/ok" {
 		t.Errorf("offline: %q", got)
-	}
-}
-
-func TestFitThemesAndMenuText(t *testing.T) {
-	many := make([]episodeTheme, 6)
-	for i := range many {
-		many[i].Slug = "OP"
-	}
-	if got := fitThemes(many); got != nil {
-		t.Fatalf("too many unplaced candidates must show nothing: %v", got)
-	}
-	many[0].Exact, many[1].Exact = true, true
-	if got := fitThemes(many); len(got) != 2 {
-		t.Fatalf("placed ones should be kept: %v", got)
-	}
-	if got := menuText("OP: Rock & Roll - A & B"); got != "OP: Rock && Roll - A && B" {
-		t.Fatalf("menuText: %q", got)
-	}
-	if got := []rune(menuText(strings.Repeat("x", 200))); len(got) != 70 {
-		t.Fatalf("menuText length %d", len(got))
 	}
 }
 
@@ -199,7 +181,7 @@ func withTestThemes(t *testing.T, h http.HandlerFunc) {
 	os.Setenv("XDG_CONFIG_HOME", dir)
 	themesCache.mu.Lock()
 	themesCache.loaded = true
-	themesCache.byID = map[int]*atAnime{}
+	themesCache.byID = map[int]*AnimeThemes{}
 	themesCache.retryAt = map[int]time.Time{}
 	themesCache.failCount = map[int]int{}
 	themesCache.pauseTill = time.Time{}
@@ -221,8 +203,8 @@ func TestFetchAnimeThemes(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(bocchiResponse))
 	})
-	ua := loadConfig().UserAgent
-	a, err := getAnimeThemes(context.Background(), 130003, ua)
+	ua := config.Load().UserAgent
+	a, err := GetThemes(context.Background(), 130003, ua)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,11 +219,11 @@ func TestFetchAnimeThemes(t *testing.T) {
 		t.Fatalf("ed: %+v", ed)
 	}
 	// Cached: no second request.
-	if _, err := getAnimeThemes(context.Background(), 130003, ua); err != nil || requests != 1 {
+	if _, err := GetThemes(context.Background(), 130003, ua); err != nil || requests != 1 {
 		t.Fatalf("cache: %v, %d requests", err, requests)
 	}
 	// An ID AnimeThemes doesn't link is "missing", not someone else's themes.
-	a, err = getAnimeThemes(context.Background(), 5, ua)
+	a, err = GetThemes(context.Background(), 5, ua)
 	if err != nil || !a.Missing || len(a.Themes) != 0 {
 		t.Fatalf("unlinked: %+v, %v", a, err)
 	}
@@ -254,13 +236,13 @@ func TestFetchAnimeThemesBacksOff(t *testing.T) {
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	ua := loadConfig().UserAgent
-	if _, err := getAnimeThemes(context.Background(), 1, ua); err == nil {
+	ua := config.Load().UserAgent
+	if _, err := GetThemes(context.Background(), 1, ua); err == nil {
 		t.Fatal("429 must fail")
 	}
 	// Paused: neither this anime nor another one is requested again.
-	_, err1 := getAnimeThemes(context.Background(), 1, ua)
-	_, err2 := getAnimeThemes(context.Background(), 2, ua)
+	_, err1 := GetThemes(context.Background(), 1, ua)
+	_, err2 := GetThemes(context.Background(), 2, ua)
 	if err1 == nil || err2 == nil || requests != 1 {
 		t.Fatalf("not backing off: %d requests", requests)
 	}

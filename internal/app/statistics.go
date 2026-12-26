@@ -1,80 +1,22 @@
-package main
+package app
 
-// statistics.go connects Koushin to its local statistics (internal/stats).
-//
-// Everything is recorded automatically in the background, stored encrypted in
-// %AppData%\Koushin\.state, and never sent anywhere. Recording never blocks:
-// if statistics are off (no key in this build, or the files can't be opened),
-// every helper here does nothing.
+// statistics.go records what was watched: finished sessions, watch party
+// viewers and who they watched with. The recording itself is in
+// internal/record.
 
 import (
-	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"koushin/internal/anime"
+	"koushin/internal/discord"
+	"koushin/internal/record"
+	"koushin/internal/relay"
 	"koushin/internal/stats"
 )
-
-// statsDB is nil when statistics are off.
-var statsDB *stats.Store
-
-// statsLiveEvery is how often the in-progress session is checkpointed for
-// crash recovery.
-const statsLiveEvery = 30 * time.Second
-
-func statsDir() string { return filepath.Join(appDataDir(), ".state") }
-
-// initStats opens the statistics store and records this launch.
-func initStats(firstRun, autostart bool) {
-	stats.Logf = func(format string, args ...any) { logAppend(fmt.Sprintf(format, args...)) }
-	codec, err := stats.ProductionCodec()
-	if err != nil {
-		if errors.Is(err, stats.ErrNoKey) {
-			logAppend("stats: off (this build has no statistics key)")
-		} else {
-			logAppend("stats: off: ", err.Error())
-		}
-		return
-	}
-	s, err := stats.Open(statsDir(), codec, stats.Options{})
-	if err != nil {
-		logAppend("stats: off: ", err.Error())
-		return
-	}
-	statsDB = s
-	logAppend("stats: on (", statsDir(), ")")
-	statsRecord(stats.Event{Kind: stats.KindAppStart, App: &stats.AppInfo{
-		Version: appVersion, Autostart: autostart, FirstRun: firstRun,
-	}})
-}
-
-// closeStats records the clean shutdown and writes everything to disk.
-func closeStats() { statsDB.Close() }
-
-func statsRecord(e stats.Event) { statsDB.Record(e) }
-
-func statsSetting(key string, on bool) {
-	statsRecord(stats.Event{Kind: stats.KindSetting, Setting: &stats.SettingInfo{Key: key, Value: on}})
-}
-
-func statsFeature(name string) { statsRecord(stats.Event{Kind: stats.KindFeature, Feature: name}) }
-
-func statsAniList(kind string, info stats.AniListInfo) {
-	statsRecord(stats.Event{Kind: kind, AniList: &info})
-}
-
-func statsUpdate(kind string, info stats.UpdateInfo) {
-	statsRecord(stats.Event{Kind: kind, Update: &info})
-}
-
-// statsParty records a watch party event.
-func statsParty(kind string, info stats.PartyInfo) {
-	statsRecord(stats.Event{Kind: kind, Party: &info})
-}
 
 // finishWatch records a finished playback session.
 func finishWatch(w *stats.WatchSession) {
@@ -83,31 +25,11 @@ func finishWatch(w *stats.WatchSession) {
 	}
 	if w.Filler == nil && w.AniID > 0 {
 		if n, err := strconv.Atoi(strings.TrimSpace(w.Episode)); err == nil {
-			w.Filler = fillerKnown(w.AniID, n)
+			w.Filler = anime.FillerKnown(w.AniID, n)
 		}
 	}
 	withCompanions(w)
-	statsRecord(stats.Event{Kind: stats.KindWatch, T: w.End, Watch: w})
-}
-
-// errorClass shortens an error to a stable category for statistics.
-func errorClass(err error) string {
-	switch {
-	case err == nil:
-		return ""
-	case errors.Is(err, errAniListRateLimited):
-		return "rate-limited"
-	}
-	msg := err.Error()
-	for _, c := range []string{"timeout", "deadline", "connection refused", "no such host", "http 4", "http 5", "no match", "no acceptable match"} {
-		if strings.Contains(strings.ToLower(msg), c) {
-			return c
-		}
-	}
-	if len(msg) > 60 {
-		msg = msg[:60]
-	}
-	return msg
+	record.Event(stats.Event{Kind: stats.KindWatch, T: w.End, Watch: w})
 }
 
 // currentPartyRole returns "host", "viewer" or "" for the current watch party.
@@ -136,17 +58,17 @@ var (
 )
 
 // viewerKey identifies what the host is playing, for a viewer.
-func viewerKey(st partyState, code string) string {
+func viewerKey(st relay.State, code string) string {
 	return fmt.Sprintf("party:%s:%d:%s:%s", code, st.AniID, st.Anime, st.Episode)
 }
 
 // statsViewerObserve feeds the host's state into the viewer's statistics.
-func statsViewerObserve(st partyState, pos float64, code string) {
-	if statsDB == nil {
+func statsViewerObserve(st relay.State, pos float64, code string) {
+	if record.DB == nil {
 		return
 	}
 	now := time.Now()
-	if !st.active() {
+	if !st.Active() {
 		statsViewerEnd("party-idle")
 		return
 	}
@@ -159,13 +81,13 @@ func statsViewerObserve(st partyState, pos float64, code string) {
 			Source: "party", Resolved: "host",
 		})
 	}
-	viewerTracker.SetContext("viewer", discordRPCEnabled())
+	viewerTracker.SetContext("viewer", discord.Enabled())
 	if tkey, refs, ok := takeThemes(&viewerThemesSeen); ok && tkey == key {
 		viewerTracker.SetThemes(key, refs)
 	}
-	if now.Sub(viewerLiveAt) >= statsLiveEvery {
+	if now.Sub(viewerLiveAt) >= record.LiveEvery {
 		viewerLiveAt = now
-		statsDB.SetLiveWatch("party", viewerTracker.Live())
+		record.DB.SetLiveWatch("party", viewerTracker.Live())
 	}
 }
 
@@ -176,7 +98,7 @@ func statsViewerEnd(reason string) {
 	}
 	finishWatch(viewerTracker.End(time.Now(), reason))
 	viewerMetaKey = ""
-	statsDB.SetLiveWatch("party", nil)
+	record.DB.SetLiveWatch("party", nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +115,7 @@ var companions struct {
 
 // statsPartyPeople updates who's in the room from the relay's list (which
 // includes us when we share our own account; self is skipped).
-func statsPartyPeople(people []partyPerson, self int) {
+func statsPartyPeople(people []relay.Person, self int) {
 	list := make([]stats.Companion, 0, len(people))
 	for _, p := range people {
 		if p.ID > 0 && p.ID != self {

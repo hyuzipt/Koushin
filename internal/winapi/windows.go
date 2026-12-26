@@ -1,4 +1,4 @@
-package main
+package winapi
 
 import (
 	"errors"
@@ -10,16 +10,18 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows/registry"
+
+	"koushin/internal/util"
 )
 
 const windowsRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 const windowsRunValueName = "Koushin"
 
-// autostartFlag marks launches from "Run on Windows startup" (for statistics).
-const autostartFlag = "--autostart"
+// AutostartFlag marks launches from "Run on Windows startup" (for statistics).
+const AutostartFlag = "--autostart"
 
-func setWindowsRunOnStartup(enabled bool) error {
+func SetRunOnStartup(enabled bool) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKeyPath, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -42,7 +44,7 @@ func setWindowsRunOnStartup(enabled bool) error {
 	if err != nil {
 		return err
 	}
-	cmd := "\"" + exe + "\" " + autostartFlag
+	cmd := "\"" + exe + "\" " + AutostartFlag
 	return setStringIfChanged(k, windowsRunValueName, cmd)
 }
 
@@ -57,12 +59,12 @@ func startMenuShortcutPath() (string, error) {
 	return filepath.Join(base, "Microsoft", "Windows", "Start Menu", "Programs", "Koushin", "Koushin.lnk"), nil
 }
 
-func ensureStartMenuShortcut() error {
+func EnsureStartMenuShortcut() error {
 	lnkPath, err := startMenuShortcutPath()
 	if err != nil {
 		return err
 	}
-	if fileExists(lnkPath) {
+	if util.FileExists(lnkPath) {
 		return nil
 	}
 
@@ -89,22 +91,22 @@ var (
 )
 
 const (
-	mbOK           = 0x00000000
+	MBOK           = 0x00000000
 	mbOKCancel     = 0x00000001
-	mbYesNo        = 0x00000004
-	mbIconInfo     = 0x00000040
-	mbIconQuestion = 0x00000020
-	mbIconError    = 0x00000010
+	MBYesNo        = 0x00000004
+	MBIconInfo     = 0x00000040
+	MBIconQuestion = 0x00000020
+	MBIconError    = 0x00000010
 
 	mbSystemModal   = 0x00001000
 	mbSetForeground = 0x00010000
 	mbTopMost       = 0x00040000
 
 	idOK  = 1
-	idYes = 6
+	IDYes = 6
 )
 
-func messageBox(title, text string, style uint32) int {
+func MessageBox(title, text string, style uint32) int {
 	style |= mbSetForeground | mbTopMost
 
 	t, _ := syscall.UTF16PtrFromString(text)
@@ -118,10 +120,10 @@ func messageBox(title, text string, style uint32) int {
 	return int(r)
 }
 
-// registerURLProtocol makes koushin:// links (watch party invites) open
+// RegisterURLProtocol makes koushin:// links (watch party invites) open
 // Koushin. It only touches the current user's registry and is refreshed on
 // every start so it follows the exe if it moves.
-func registerURLProtocol() error {
+func RegisterURLProtocol() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err

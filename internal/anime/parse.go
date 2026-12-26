@@ -1,4 +1,4 @@
-package main
+package anime
 
 import (
 	"encoding/json"
@@ -12,6 +12,9 @@ import (
 	"sync"
 
 	"github.com/5rahim/habari"
+
+	"koushin/internal/mpv"
+	"koushin/internal/util"
 )
 
 var (
@@ -36,9 +39,9 @@ var zeroBasedRelease = struct {
 	bySig map[string]bool
 }{bySig: make(map[string]bool)}
 
-func zeroBasedStorePath() string { return filepath.Join(appDataDir(), "zero_based_releases.json") }
+func zeroBasedStorePath() string { return filepath.Join(util.AppDataDir(), "zero_based_releases.json") }
 
-func loadZeroBasedSignatures() {
+func LoadZeroBasedSignatures() {
 	b, err := os.ReadFile(zeroBasedStorePath())
 	if err != nil {
 		return
@@ -284,7 +287,7 @@ func dirContainsEpisodeZeroForSignature(filePath string, sig string) bool {
 	return false
 }
 
-func applyZeroBasedEpisodeFix(filePath string, key string, ep string) string {
+func ApplyZeroBasedEpisodeFix(filePath string, key string, ep string) string {
 	ep = strings.TrimSpace(ep)
 	if ep == "" {
 		return ep
@@ -356,7 +359,7 @@ func parseSeasonFromString(s string) int {
 	return 0
 }
 
-func wantSeasonFrom(sources ...string) int {
+func WantSeasonFrom(sources ...string) int {
 	for _, s := range sources {
 		if n := parseSeasonFromString(s); n > 0 {
 			return n
@@ -377,7 +380,7 @@ func parseYearString(s string) int {
 	return 0
 }
 
-func wantYearFrom(md *habari.Metadata, key, mediaTitle string) int {
+func WantYearFrom(md *habari.Metadata, key, mediaTitle string) int {
 	if y, err := strconv.Atoi(strings.TrimSpace(md.Year)); err == nil && y > 1900 {
 		return y
 	}
@@ -390,7 +393,7 @@ func wantYearFrom(md *habari.Metadata, key, mediaTitle string) int {
 	return 0
 }
 
-func cleanTitleForSearch(s string) string {
+func CleanTitleForSearch(s string) string {
 	s = strings.TrimSpace(s)
 
 	if ext := strings.ToLower(filepath.Ext(s)); ext != "" {
@@ -417,9 +420,9 @@ func cleanTitleForSearch(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func seriesKeyForOverride(fileKey, parsedTitle, mediaTitle string, wantYear, wantSeason int) string {
-	base := firstNonEmpty(parsedTitle, mediaTitle, fileKey)
-	base = cleanTitleForSearch(base)
+func SeriesKeyForOverride(fileKey, parsedTitle, mediaTitle string, wantYear, wantSeason int) string {
+	base := util.FirstNonEmpty(parsedTitle, mediaTitle, fileKey)
+	base = CleanTitleForSearch(base)
 	base = strings.ToLower(strings.TrimSpace(base))
 	if base == "" {
 		return ""
@@ -434,8 +437,8 @@ func seriesKeyForOverride(fileKey, parsedTitle, mediaTitle string, wantYear, wan
 	return key
 }
 
-func normalizeForTitleMatch(s string) string {
-	s = strings.ToLower(strings.TrimSpace(cleanTitleForSearch(s)))
+func NormalizeForTitleMatch(s string) string {
+	s = strings.ToLower(strings.TrimSpace(CleanTitleForSearch(s)))
 	if s == "" {
 		return ""
 	}
@@ -455,8 +458,8 @@ func normalizeForTitleMatch(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func tokenSetForTitleMatch(s string) map[string]bool {
-	s = normalizeForTitleMatch(s)
+func TokenSetForTitleMatch(s string) map[string]bool {
+	s = NormalizeForTitleMatch(s)
 	out := make(map[string]bool)
 	for _, w := range strings.Fields(s) {
 		w = strings.TrimSpace(w)
@@ -468,7 +471,7 @@ func tokenSetForTitleMatch(s string) map[string]bool {
 	return out
 }
 
-func overlapCount(a, b map[string]bool) int {
+func OverlapCount(a, b map[string]bool) int {
 	n := 0
 	for k := range a {
 		if b[k] {
@@ -485,8 +488,8 @@ var (
 	reTrailingNum = regexp.MustCompile(`(?:^|[\s._-])(\d{1,3})(?:v\d+)?\s*$`)
 )
 
-func pickEpisode(md *habari.Metadata, fallbackTitle string) (titleOut string, ep string) {
-	titleOut = firstNonEmpty(md.FormattedTitle, md.Title, fallbackTitle)
+func PickEpisode(md *habari.Metadata, fallbackTitle string) (titleOut string, ep string) {
+	titleOut = util.FirstNonEmpty(md.FormattedTitle, md.Title, fallbackTitle)
 	for _, arr := range [][]string{md.EpisodeNumber, md.EpisodeNumberAlt, md.OtherEpisodeNumber} {
 		if len(arr) > 0 && strings.TrimSpace(arr[0]) != "" {
 			raw := strings.TrimSpace(arr[0])
@@ -572,7 +575,7 @@ func guessEpisodeFromString(s string) string {
 	return ""
 }
 
-func fallbackTitleFrom(st mpvState) string {
+func FallbackTitleFrom(st mpv.State) string {
 	if t := strings.TrimSpace(st.MediaTitle); t != "" {
 		return t
 	}

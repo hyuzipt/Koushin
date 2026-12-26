@@ -1,4 +1,4 @@
-package main
+package suwayomi
 
 import (
 	"bytes"
@@ -7,13 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"koushin/internal/stats"
 	"math"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"koushin/internal/anilist"
+	"koushin/internal/config"
+	"koushin/internal/discord"
+	"koushin/internal/record"
+	"koushin/internal/stats"
+	"koushin/internal/util"
 )
 
 type suwayomiChapterNode struct {
@@ -54,7 +60,7 @@ func suwayomiGraphQLURL(base string) string {
 func suwayomiAlive(ctx context.Context, base string) bool {
 	url := suwayomiGraphQLURL(base)
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return false
 	}
@@ -85,7 +91,7 @@ query RecentChapter {
 	bs, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bs))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +136,7 @@ query ($search: String) {
 			Media *anilistMangaLite `json:"Media"`
 		} `json:"data"`
 	}
-	if err := anilistGraphQL(ctx, "", "", q, map[string]any{"search": title}, &out); err != nil {
+	if err := anilist.GraphQL(ctx, "", "", q, map[string]any{"search": title}, &out); err != nil {
 		return nil, err
 	}
 	return out.Data.Media, nil
@@ -210,16 +216,16 @@ func buildSuwayomiActivity(title, state, coverURL, smallKey, aniURL string, star
 	}
 	assets := map[string]any{
 		"large_image": img,
-		"large_text":  firstNonEmpty(title, details),
+		"large_text":  util.FirstNonEmpty(title, details),
 	}
 	if strings.TrimSpace(aniURL) != "" {
 		assets["large_url"] = strings.TrimSpace(aniURL)
 	}
 
-	store.mu.RLock()
-	showProfile := store.ShowAniProfile && strings.TrimSpace(store.AccessToken) != ""
-	username := store.Username
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	showProfile := config.Store.ShowAniProfile && strings.TrimSpace(config.Store.AccessToken) != ""
+	username := config.Store.Username
+	config.Store.Mu.RUnlock()
 	if showProfile && strings.TrimSpace(smallKey) != "" {
 		assets["small_image"] = strings.TrimSpace(smallKey)
 		name := strings.TrimSpace(username)
@@ -245,8 +251,8 @@ func buildSuwayomiActivity(title, state, coverURL, smallKey, aniURL string, star
 	return act
 }
 
-func runSuwayomiRPC(ctx context.Context, cfg Config) {
-	defer logRecoveredPanic("runSuwayomiRPC")
+func Run(ctx context.Context, cfg config.Config) {
+	defer util.LogPanic("runSuwayomiRPC")
 
 	base := strings.TrimSpace(os.Getenv("SUWAYOMI_URL"))
 	if base == "" {
@@ -272,11 +278,11 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 		appID = v
 	}
 	if appID == "" {
-		appID = suwayomiDiscordAppID
+		appID = config.SuwayomiDiscordAppID
 	}
 
-	mgr := &discordManager{}
-	defer mgr.close(appID)
+	mgr := &discord.Manager{}
+	defer mgr.Close(appID)
 
 	cache := make(map[int]*anilistMangaLite)
 	var lastMangaID int
@@ -303,7 +309,7 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 	defer reading.end("app-exit")
 
 	clear := func() {
-		mgr.setActivity(appID, nil)
+		mgr.SetActivity(appID, nil)
 	}
 
 	for {
@@ -313,8 +319,8 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 		case <-t.C:
 		}
 
-		if !discordRPCEnabled() || !store.suwayomiEnabled() {
-			mgr.close(appID)
+		if !discord.Enabled() || !config.Store.SuwayomiOn() {
+			mgr.Close(appID)
 			lastMangaID = 0 // restart the reading timer if it's turned back on
 			reading.end("disabled")
 			setInterval(poll)
@@ -387,7 +393,7 @@ func runSuwayomiRPC(ctx context.Context, cfg Config) {
 			startedAt = time.Now()
 		}
 		act := buildSuwayomiActivity(title, state, cover, cfg.SmallImage, aniURL, startedAt)
-		mgr.setActivity(appID, act)
+		mgr.SetActivity(appID, act)
 	}
 }
 
@@ -419,14 +425,14 @@ func (r *mangaReading) activity(ch *suwayomiChapterNode, al *anilistMangaLite) {
 	if ch.ID != r.lastChapter {
 		r.lastChapter = ch.ID
 		r.info.Chapters++
-		statsRecord(stats.Event{Kind: stats.KindMangaChapter, Manga: &stats.MangaInfo{
+		record.Event(stats.Event{Kind: stats.KindMangaChapter, Manga: &stats.MangaInfo{
 			MangaID: ch.Manga.ID, AniID: r.info.AniID, Title: r.info.Title, Chapter: ch.ChapterNumber, Status: ch.Manga.Status,
 		}})
 	}
 	snap := *r.info
 	snap.Start = r.start.UnixMilli()
 	snap.ActiveSec = r.last.Sub(r.start).Seconds()
-	statsDB.SetLiveManga(&snap)
+	record.DB.SetLiveManga(&snap)
 }
 
 func (r *mangaReading) end(reason string) {
@@ -437,8 +443,8 @@ func (r *mangaReading) end(reason string) {
 	m.Start = r.start.UnixMilli()
 	m.ActiveSec = r.last.Sub(r.start).Seconds()
 	r.info = nil
-	statsDB.SetLiveManga(nil)
-	statsRecord(stats.Event{Kind: stats.KindMangaSession, T: r.last.UnixMilli(), Manga: &m})
+	record.DB.SetLiveManga(nil)
+	record.Event(stats.Event{Kind: stats.KindMangaSession, T: r.last.UnixMilli(), Manga: &m})
 }
 
 // readRecently reports whether Suwayomi's lastReadAt (epoch seconds or

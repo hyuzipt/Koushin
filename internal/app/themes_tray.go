@@ -1,4 +1,4 @@
-package main
+package app
 
 // themes_tray.go shows the opening/ending of the episode being watched in
 // the tray menu ("OP: <song> - <artist>"), from the AnimeThemes lookup made
@@ -12,7 +12,12 @@ import (
 
 	"github.com/getlantern/systray"
 
+	"koushin/internal/anime"
+	"koushin/internal/config"
+	"koushin/internal/record"
 	"koushin/internal/stats"
+	"koushin/internal/util"
+	"koushin/internal/winapi"
 )
 
 // themeSlots is how many OP/ED entries the menu can show. When an episode
@@ -23,7 +28,7 @@ var themeMenu struct {
 	mu    sync.Mutex
 	items [themeSlots]*systray.MenuItem
 	sep   *systray.MenuItem // the line under the entries, hidden with them
-	shown [themeSlots]episodeTheme
+	shown [themeSlots]anime.EpisodeTheme
 	want  string // key of the file whose themes may be shown ("" = none)
 }
 
@@ -48,8 +53,8 @@ func addThemeMenu() {
 				t := themeMenu.shown[i]
 				themeMenu.mu.Unlock()
 				if t.URL != "" {
-					statsFeature("animethemes." + strings.ToLower(t.Type))
-					openBrowser(workingThemeURL(context.Background(), t, loadConfig().UserAgent))
+					record.Feature("animethemes." + strings.ToLower(t.Type))
+					winapi.OpenBrowser(anime.WorkingThemeURL(context.Background(), t, config.Load().UserAgent))
 				}
 			}
 		}(i, item)
@@ -74,7 +79,7 @@ func trayThemesFor(key string) {
 func trayClearThemes() { trayThemesFor("") }
 
 // traySetThemes shows the themes of the file key, if it's still playing.
-func traySetThemes(key string, list []episodeTheme) {
+func traySetThemes(key string, list []anime.EpisodeTheme) {
 	list = fitThemes(list)
 	themeMenu.mu.Lock()
 	defer themeMenu.mu.Unlock()
@@ -96,7 +101,7 @@ func traySetThemes(key string, list []episodeTheme) {
 			continue
 		}
 		if i >= len(list) {
-			themeMenu.shown[i] = episodeTheme{}
+			themeMenu.shown[i] = anime.EpisodeTheme{}
 			item.Hide()
 			continue
 		}
@@ -125,11 +130,11 @@ func traySetThemes(key string, list []episodeTheme) {
 
 // fitThemes keeps what fits in the menu: everything, else only the themes
 // placed in the episode, else nothing (never a silent pick).
-func fitThemes(list []episodeTheme) []episodeTheme {
+func fitThemes(list []anime.EpisodeTheme) []anime.EpisodeTheme {
 	if len(list) <= themeSlots {
 		return list
 	}
-	var exact []episodeTheme
+	var exact []anime.EpisodeTheme
 	for _, t := range list {
 		if t.Exact {
 			exact = append(exact, t)
@@ -141,8 +146,8 @@ func fitThemes(list []episodeTheme) []episodeTheme {
 	return nil
 }
 
-func themeLabel(prefix string, t episodeTheme) string {
-	s := prefix + ": " + firstNonEmpty(t.Song, "(unknown song)")
+func themeLabel(prefix string, t anime.EpisodeTheme) string {
+	s := prefix + ": " + util.FirstNonEmpty(t.Song, "(unknown song)")
 	if t.Artist != "" {
 		s += " - " + t.Artist
 	}
@@ -161,20 +166,20 @@ func menuText(s string) string {
 // lookupThemes finds the themes of an identified episode (once; cached) and
 // shows them. Runs in its own goroutine so playback tracking never waits.
 func lookupThemes(ctx context.Context, key string, aniID int, ep string, totalEps int) {
-	defer logRecoveredPanic("animethemes")
+	defer util.LogPanic("animethemes")
 	if aniID <= 0 {
 		return
 	}
-	a, err := getAnimeThemes(ctx, aniID, loadConfig().UserAgent)
+	a, err := anime.GetThemes(ctx, aniID, config.Load().UserAgent)
 	if err != nil {
-		logAppend("animethemes: ", err.Error())
+		util.Log("animethemes: ", err.Error())
 	}
 	if a == nil {
 		return
 	}
-	list := themesForEpisode(a, ep, totalEps)
+	list := anime.ThemesForEpisode(a, ep, totalEps)
 	themesNow.mu.Lock()
-	themesNow.key, themesNow.refs = key, themeRefs(list)
+	themesNow.key, themesNow.refs = key, anime.ThemeRefs(list)
 	themesNow.mu.Unlock()
 	themesNow.gen.Add(1)
 	traySetThemes(key, list)

@@ -1,15 +1,12 @@
-package main
+package anilist
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"koushin/internal/stats"
 	"net"
 	"net/http"
 	"sort"
@@ -17,9 +14,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"koushin/internal/anime"
+	"koushin/internal/config"
+	"koushin/internal/record"
+	"koushin/internal/stats"
+	"koushin/internal/util"
+	"koushin/internal/winapi"
+	"koushin/web"
 )
 
-var errAniListRateLimited = errors.New("anilist rate limited")
+var ErrRateLimited = record.ErrRateLimited
 
 // AniList allows roughly 90 requests per minute (sometimes less). When it
 // answers 429, or reports that no requests are left, every AniList call is
@@ -29,14 +34,14 @@ var anilistLimit struct {
 	until time.Time
 }
 
-// anilistCooldown reports how long AniList calls are paused for (0 if not).
-func anilistCooldown() time.Duration {
+// Cooldown reports how long AniList calls are paused for (0 if not).
+func Cooldown() time.Duration {
 	anilistLimit.mu.Lock()
 	defer anilistLimit.mu.Unlock()
 	return time.Until(anilistLimit.until)
 }
 
-func anilistPauseFor(d time.Duration) {
+func PauseFor(d time.Duration) {
 	anilistLimit.mu.Lock()
 	now := time.Now()
 	started := !anilistLimit.until.After(now)
@@ -45,17 +50,17 @@ func anilistPauseFor(d time.Duration) {
 	}
 	anilistLimit.mu.Unlock()
 	if started {
-		statsAniList(stats.KindAniListLimit, stats.AniListInfo{WaitSec: d.Seconds()})
+		record.AniList(stats.KindAniListLimit, stats.AniListInfo{WaitSec: d.Seconds()})
 	}
 }
 
 // anilistDo sends a request to AniList, honouring its rate limit. A 429
-// response is turned into errAniListRateLimited.
+// response is turned into ErrRateLimited.
 func anilistDo(req *http.Request) (*http.Response, error) {
-	if anilistCooldown() > 0 {
-		return nil, errAniListRateLimited
+	if Cooldown() > 0 {
+		return nil, ErrRateLimited
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -64,28 +69,28 @@ func anilistDo(req *http.Request) (*http.Response, error) {
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			wait = time.Duration(s) * time.Second
 		}
-		anilistPauseFor(wait)
+		PauseFor(wait)
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		return nil, errAniListRateLimited
+		return nil, ErrRateLimited
 	}
 	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
 		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-			anilistPauseFor(time.Until(time.Unix(reset, 0)))
+			PauseFor(time.Until(time.Unix(reset, 0)))
 		}
 	}
 	return resp, nil
 }
 
-// anilistGraphQL runs a GraphQL query and decodes the JSON response into
+// GraphQL runs a GraphQL query and decodes the JSON response into
 // out (which may be nil). token may be empty for public queries.
-func anilistGraphQL(ctx context.Context, token, ua, query string, vars map[string]any, out any) error {
+func GraphQL(ctx context.Context, token, ua, query string, vars map[string]any, out any) error {
 	body := map[string]any{"query": query}
 	if vars != nil {
 		body["variables"] = vars
 	}
 	bs, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, "POST", anilistGQLURL, bytes.NewReader(bs))
+	req, err := http.NewRequestWithContext(ctx, "POST", config.AniListGQLURL, bytes.NewReader(bs))
 	if err != nil {
 		return err
 	}
@@ -161,8 +166,8 @@ func pickBest(ms []mediaLite, query string, wantYear, wantSeason int) (n string,
 		return "", "", 0, 0
 	}
 
-	qNorm := normalizeForTitleMatch(query)
-	qTokens := tokenSetForTitleMatch(query)
+	qNorm := anime.NormalizeForTitleMatch(query)
+	qTokens := anime.TokenSetForTitleMatch(query)
 	qTokN := len(qTokens)
 
 	type scored struct {
@@ -177,15 +182,15 @@ func pickBest(ms []mediaLite, query string, wantYear, wantSeason int) (n string,
 
 	scoreMedia := func(m mediaLite) scored {
 		variants := []string{m.Title.English, m.Title.Romaji, m.Title.Native}
-		best := scored{M: m, Name: mediaLiteTitle(m), Score: 0, Exact: false, Overlap: 0, TokCount: 0, StartYear: m.StartDate.Year}
+		best := scored{M: m, Name: MediaTitle(m), Score: 0, Exact: false, Overlap: 0, TokCount: 0, StartYear: m.StartDate.Year}
 		for _, v := range variants {
 			v = strings.TrimSpace(v)
 			if v == "" {
 				continue
 			}
-			vn := normalizeForTitleMatch(v)
-			vt := tokenSetForTitleMatch(v)
-			o := overlapCount(qTokens, vt)
+			vn := anime.NormalizeForTitleMatch(v)
+			vt := anime.TokenSetForTitleMatch(v)
+			o := anime.OverlapCount(qTokens, vt)
 			cov := 0.0
 			if qTokN > 0 {
 				cov = float64(o) / float64(qTokN)
@@ -275,7 +280,7 @@ func pickBest(ms []mediaLite, query string, wantYear, wantSeason int) (n string,
 	if wantSeason > 0 {
 		if wantSeason <= len(base) {
 			m := base[wantSeason-1].M
-			n = mediaLiteTitle(m)
+			n = MediaTitle(m)
 			return n, m.CoverImage.Large, m.ID, m.Episodes
 		}
 	}
@@ -284,18 +289,18 @@ func pickBest(ms []mediaLite, query string, wantYear, wantSeason int) (n string,
 		for _, s := range base {
 			m := s.M
 			if m.StartDate.Year == wantYear {
-				n = mediaLiteTitle(m)
+				n = MediaTitle(m)
 				return n, m.CoverImage.Large, m.ID, m.Episodes
 			}
 		}
 	}
 
 	m := base[0].M
-	n = mediaLiteTitle(m)
+	n = MediaTitle(m)
 	return n, m.CoverImage.Large, m.ID, m.Episodes
 }
 
-func findAniList(ctx context.Context, rawTitle string, wantYear, wantSeason int, ua string) (name, coverURL string, id int, totalEps int, err error) {
+func Find(ctx context.Context, rawTitle string, wantYear, wantSeason int, ua string) (name, coverURL string, id int, totalEps int, err error) {
 	const q = `
 query($search: String) {
   Page(perPage: 10) {
@@ -304,10 +309,10 @@ query($search: String) {
     }
   }
 }`
-	for _, title := range []string{cleanTitleForSearch(rawTitle), rawTitle} {
+	for _, title := range []string{anime.CleanTitleForSearch(rawTitle), rawTitle} {
 		var ar anilistResp
-		if err = anilistGraphQL(ctx, "", ua, q, map[string]any{"search": title}, &ar); err != nil {
-			if errors.Is(err, errAniListRateLimited) {
+		if err = GraphQL(ctx, "", ua, q, map[string]any{"search": title}, &ar); err != nil {
+			if errors.Is(err, ErrRateLimited) {
 				return
 			}
 			continue
@@ -343,13 +348,13 @@ query($search: String) {
   }
 }`
 	var ar anilistResp
-	if err := anilistGraphQL(ctx, "", ua, q, map[string]any{"search": query}, &ar); err != nil {
+	if err := GraphQL(ctx, "", ua, q, map[string]any{"search": query}, &ar); err != nil {
 		return nil, err
 	}
 	return ar.Data.Page.Media, nil
 }
 
-func getAniListMediaByID(ctx context.Context, id int, ua string) (mediaLite, error) {
+func MediaByID(ctx context.Context, id int, ua string) (mediaLite, error) {
 	if id <= 0 {
 		return mediaLite{}, errors.New("invalid id")
 	}
@@ -364,7 +369,7 @@ query($id: Int) {
 			Media *mediaLite `json:"Media"`
 		} `json:"data"`
 	}
-	if err := anilistGraphQL(ctx, "", ua, q, map[string]any{"id": id}, &resp); err != nil {
+	if err := GraphQL(ctx, "", ua, q, map[string]any{"id": id}, &resp); err != nil {
 		return mediaLite{}, err
 	}
 	if resp.Data.Media == nil {
@@ -373,7 +378,7 @@ query($id: Int) {
 	return *resp.Data.Media, nil
 }
 
-func anilistURL(id int) string {
+func URL(id int) string {
 	if id <= 0 {
 		return ""
 	}
@@ -390,14 +395,14 @@ var anilistRewatchCache = struct {
 	byAni map[int]anilistRewatchCacheEntry
 }{byAni: make(map[int]anilistRewatchCacheEntry)}
 
-func anilistIsRewatching(ctx context.Context, aniID int) bool {
+func IsRewatching(ctx context.Context, aniID int) bool {
 	if aniID <= 0 {
 		return false
 	}
-	store.mu.RLock()
-	tok := strings.TrimSpace(store.AccessToken)
-	uid := store.UserID
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	tok := strings.TrimSpace(config.Store.AccessToken)
+	uid := config.Store.UserID
+	config.Store.Mu.RUnlock()
 	if tok == "" || uid <= 0 {
 		return false
 	}
@@ -431,16 +436,16 @@ func anilistIsRewatching(ctx context.Context, aniID int) bool {
 	return rewatch
 }
 
-func mediaLiteTitle(m mediaLite) string {
+func MediaTitle(m mediaLite) string {
 	name := strings.TrimSpace(m.Title.English)
 	if name == "" {
-		name = firstNonEmpty(m.Title.Romaji, m.Title.Native)
+		name = util.FirstNonEmpty(m.Title.Romaji, m.Title.Native)
 	}
 	return strings.TrimSpace(name)
 }
 
-func oauthLogin(ctx context.Context) error {
-	clientID := anilistClientID
+func Login(ctx context.Context) error {
+	clientID := config.AniListClientID
 
 	tokenCh := make(chan string, 1)
 	errCh := make(chan error, 1)
@@ -456,7 +461,7 @@ func oauthLogin(ctx context.Context) error {
 		responseMu.Unlock()
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(localPage("login.html"))
+		_, _ = w.Write(web.Page("login.html"))
 	})
 
 	// The page may post more than once; never block the handler.
@@ -499,9 +504,9 @@ func oauthLogin(ctx context.Context) error {
 		_, _ = w.Write([]byte("OK"))
 	})
 
-	ln, err := net.Listen("tcp", localLoginAddr)
+	ln, err := net.Listen("tcp", config.LocalLoginAddr)
 	if err != nil {
-		return fmt.Errorf("could not start the login callback on %s: %w", localLoginAddr, err)
+		return fmt.Errorf("could not start the login callback on %s: %w", config.LocalLoginAddr, err)
 	}
 	srv.Handler = mux
 	go func() { _ = srv.Serve(ln) }()
@@ -512,8 +517,8 @@ func oauthLogin(ctx context.Context) error {
 	}()
 
 	authURL := fmt.Sprintf("https://anilist.co/api/v2/oauth/authorize?client_id=%s&response_type=token", clientID)
-	logAppend("oauth(implicit): opening ", authURL)
-	openBrowser(authURL)
+	util.Log("oauth(implicit): opening ", authURL)
+	winapi.OpenBrowser(authURL)
 
 	timeout := time.NewTimer(2 * time.Minute)
 	defer timeout.Stop()
@@ -525,13 +530,13 @@ func oauthLogin(ctx context.Context) error {
 	case err := <-errCh:
 		return err
 	case accessToken = <-tokenCh:
-		logAppend("oauth(implicit): got token len=", fmt.Sprint(len(accessToken)))
+		util.Log("oauth(implicit): got token len=", fmt.Sprint(len(accessToken)))
 	case <-timeout.C:
 		responseMu.Lock()
 		gotResponse := receivedResponse
 		responseMu.Unlock()
 		if !gotResponse {
-			logAppend("oauth(implicit): timeout - user likely closed the browser")
+			util.Log("oauth(implicit): timeout - user likely closed the browser")
 			return errors.New("login cancelled or timed out")
 		}
 		return errors.New("authentication timeout")
@@ -539,19 +544,19 @@ func oauthLogin(ctx context.Context) error {
 
 	name, uid, whoErr := whoAmI(ctx, accessToken)
 	if whoErr != nil {
-		logAppend("oauth: whoAmI error: ", whoErr.Error())
+		util.Log("oauth: whoAmI error: ", whoErr.Error())
 		return fmt.Errorf("failed to verify token: %w", whoErr)
 	}
 
-	store.mu.Lock()
-	store.AccessToken = accessToken
-	store.Username = name
-	store.UserID = uid
-	store.ShowAniProfile = true
-	store.mu.Unlock()
-	store.Save()
+	config.Store.Mu.Lock()
+	config.Store.AccessToken = accessToken
+	config.Store.Username = name
+	config.Store.UserID = uid
+	config.Store.ShowAniProfile = true
+	config.Store.Mu.Unlock()
+	config.Store.Save()
 
-	logAppend("oauth: success; logged in as ", name, " (id ", fmt.Sprint(uid), ")")
+	util.Log("oauth: success; logged in as ", name, " (id ", fmt.Sprint(uid), ")")
 	return nil
 }
 
@@ -564,21 +569,10 @@ func whoAmI(ctx context.Context, token string) (username string, userID int, err
 			} `json:"Viewer"`
 		} `json:"data"`
 	}
-	if err := anilistGraphQL(ctx, token, "", `query{ Viewer { id name } }`, nil, &out); err != nil {
+	if err := GraphQL(ctx, token, "", `query{ Viewer { id name } }`, nil, &out); err != nil {
 		return "", 0, fmt.Errorf("whoAmI: %w", err)
 	}
 	return out.Data.Viewer.Name, out.Data.Viewer.ID, nil
-}
-
-func randBase64URL(n int) string {
-	if n <= 0 {
-		n = 32
-	}
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 type mediaListEntryLite struct {
@@ -602,7 +596,7 @@ query($userId:Int, $mediaId:Int) {
 		} `json:"data"`
 	}
 	vars := map[string]any{"userId": userID, "mediaId": mediaID}
-	if err := anilistGraphQL(ctx, token, "", q, vars, &out); err != nil {
+	if err := GraphQL(ctx, token, "", q, vars, &out); err != nil {
 		return nil, err
 	}
 	return out.Data.MediaList, nil
@@ -614,7 +608,7 @@ mutation($mediaId:Int, $progress:Int, $status:MediaListStatus) {
   SaveMediaListEntry(mediaId:$mediaId, progress:$progress, status:$status) { id status progress }
 }`
 	vars := map[string]any{"mediaId": mediaID, "progress": progress, "status": status}
-	return anilistGraphQL(ctx, token, "", m, vars, nil)
+	return GraphQL(ctx, token, "", m, vars, nil)
 }
 
 // syncResult describes what a progress sync did to the list entry.
@@ -624,18 +618,18 @@ type syncResult struct {
 	statusAfter    string
 }
 
-// statsInfo turns a sync into a statistics record.
-func (r syncResult) statsInfo(userID, aniID, ep, total int, method string, err error) stats.AniListInfo {
+// StatsInfo turns a sync into a statistics record.
+func (r syncResult) StatsInfo(userID, aniID, ep, total int, method string, err error) stats.AniListInfo {
 	return stats.AniListInfo{
 		UserID: userID, AniID: aniID, Episode: ep, TotalEps: total, Method: method,
 		StatusBefore: r.statusBefore, ProgressBefore: r.progressBefore, StatusAfter: r.statusAfter,
-		OK: err == nil, Error: errorClass(err),
+		OK: err == nil, Error: record.ErrorClass(err),
 	}
 }
 
-// syncAniListProgressInfo updates progress and reports the entry's status
+// SyncProgress updates progress and reports the entry's status
 // before and after (from the lookup the sync already does).
-func syncAniListProgressInfo(ctx context.Context, token string, userID int, mediaID int, progress int, totalEps int) (syncResult, error) {
+func SyncProgress(ctx context.Context, token string, userID int, mediaID int, progress int, totalEps int) (syncResult, error) {
 	var res syncResult
 	if strings.TrimSpace(token) == "" || userID <= 0 || mediaID <= 0 || progress <= 0 {
 		return res, errors.New("invalid sync parameters")
@@ -676,10 +670,12 @@ func syncAniListProgressInfo(ctx context.Context, token string, userID int, medi
 	return res, saveMediaListEntry(ctx, token, mediaID, progress, targetStatus)
 }
 
-func refreshViewerFromToken(ctx context.Context) {
-	store.mu.RLock()
-	tok := strings.TrimSpace(store.AccessToken)
-	store.mu.RUnlock()
+// RefreshViewer updates the signed-in account's name and ID, and
+// calls onChange if they changed.
+func RefreshViewer(ctx context.Context, onChange func()) {
+	config.Store.Mu.RLock()
+	tok := strings.TrimSpace(config.Store.AccessToken)
+	config.Store.Mu.RUnlock()
 	if tok == "" {
 		return
 	}
@@ -687,26 +683,26 @@ func refreshViewerFromToken(ctx context.Context) {
 	defer cancel()
 	name, uid, err := whoAmI(c, tok)
 	if err != nil {
-		logAppend("viewer refresh failed: ", err.Error())
+		util.Log("viewer refresh failed: ", err.Error())
 		return
 	}
 
-	store.mu.Lock()
-	changed := store.Username != name || store.UserID != uid
-	store.Username = name
-	store.UserID = uid
-	store.mu.Unlock()
+	config.Store.Mu.Lock()
+	changed := config.Store.Username != name || config.Store.UserID != uid
+	config.Store.Username = name
+	config.Store.UserID = uid
+	config.Store.Mu.Unlock()
 	if changed {
-		store.Save()
-		refreshAuthMenu()
+		config.Store.Save()
+		onChange()
 	}
 }
 
-func anilistTrackingEnabled() bool {
-	store.mu.RLock()
-	on := store.AniListTracking
-	hasToken := strings.TrimSpace(store.AccessToken) != ""
-	uid := store.UserID
-	store.mu.RUnlock()
+func TrackingEnabled() bool {
+	config.Store.Mu.RLock()
+	on := config.Store.AniListTracking
+	hasToken := strings.TrimSpace(config.Store.AccessToken) != ""
+	uid := config.Store.UserID
+	config.Store.Mu.RUnlock()
 	return on && hasToken && uid > 0
 }

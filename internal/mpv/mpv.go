@@ -1,4 +1,4 @@
-package main
+package mpv
 
 import (
 	"bufio"
@@ -16,12 +16,12 @@ import (
 // mpvRPCDeadline bounds how long a single IPC request may take.
 const mpvRPCDeadline = 800 * time.Millisecond
 
-var errMpvNoFile = errors.New("no file playing")
+var ErrNoFile = errors.New("no file playing")
 
-// mpvClient talks to mpv's JSON IPC (one JSON object per line). A single
+// Client talks to mpv's JSON IPC (one JSON object per line). A single
 // buffered reader is kept for the whole connection so no reply bytes are
 // lost between requests, and unsolicited event lines are skipped.
-type mpvClient struct {
+type Client struct {
 	conn   net.Conn
 	r      *bufio.Reader
 	nextID int64
@@ -44,14 +44,14 @@ type mpvClient struct {
 
 const slowEvery = time.Second
 
-func newMpvClient(conn net.Conn) *mpvClient {
-	c := &mpvClient{conn: conn, r: bufio.NewReader(conn)}
+func NewClient(conn net.Conn) *Client {
+	c := &Client{conn: conn, r: bufio.NewReader(conn)}
 	// Koushin only polls properties, so ask mpv not to push events at all.
 	_, _ = c.command("disable_event", "all")
 	return c
 }
 
-func (c *mpvClient) Close() error { return c.conn.Close() }
+func (c *Client) Close() error { return c.conn.Close() }
 
 type mpvRequest struct {
 	Command   []any `json:"command"`
@@ -65,7 +65,7 @@ type mpvResponse struct {
 	Event     string `json:"event"`
 }
 
-func (c *mpvClient) command(cmd ...any) (any, error) {
+func (c *Client) command(cmd ...any) (any, error) {
 	c.nextID++
 	id := c.nextID
 	b, _ := json.Marshal(mpvRequest{Command: cmd, RequestID: id})
@@ -98,12 +98,12 @@ func (c *mpvClient) command(cmd ...any) (any, error) {
 	}
 }
 
-func (c *mpvClient) alive() bool {
+func (c *Client) Alive() bool {
 	_, err := c.command("get_property", "mpv-version")
 	return err == nil
 }
 
-type mpvState struct {
+type State struct {
 	Path       string
 	FileName   string
 	MediaTitle string
@@ -165,11 +165,11 @@ func extractStreamFilename(nameOrPath string) string {
 	return s[:qIdx]
 }
 
-// state reads the properties Koushin needs. Individual property errors are
+// State reads the properties Koushin needs. Individual property errors are
 // ignored (e.g. duration is unavailable while a file is loading); if neither
-// a file name nor a title is available, errMpvNoFile is returned.
-func (c *mpvClient) state() (mpvState, error) {
-	var st mpvState
+// a file name nor a title is available, ErrNoFile is returned.
+func (c *Client) State() (State, error) {
+	var st State
 	str := func(name string) string {
 		d, err := c.command("get_property", name)
 		if err != nil {
@@ -227,14 +227,14 @@ func (c *mpvClient) state() (mpvState, error) {
 	st.Speed = c.slow.speed
 
 	if st.FileName == "" && st.MediaTitle == "" {
-		return st, errMpvNoFile
+		return st, ErrNoFile
 	}
 	return st, nil
 }
 
 // fileInfo reads the current file's chapter list and selected audio and
 // subtitle languages. Missing properties (older mpv, no chapters) are fine.
-func (c *mpvClient) fileInfo() stats.FileInfo {
+func (c *Client) fileInfo() stats.FileInfo {
 	var fi stats.FileInfo
 	if d, err := c.command("get_property", "chapter-list"); err == nil {
 		list, _ := d.([]any)
@@ -267,7 +267,7 @@ func (c *mpvClient) fileInfo() stats.FileInfo {
 	return fi
 }
 
-func isPipeGone(err error) bool {
+func IsPipeGone(err error) bool {
 	if err == nil {
 		return false
 	}

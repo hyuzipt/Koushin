@@ -1,4 +1,4 @@
-package main
+package anilist
 
 import (
 	"context"
@@ -13,10 +13,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"koushin/internal/util"
+	"koushin/internal/winapi"
+	"koushin/web"
 )
 
-// selectorContext is what the "Select correct anime" page shows on open.
-type selectorContext struct {
+// Selector is what the "Select correct anime" page shows on open.
+type Selector struct {
 	Query        string
 	File         string
 	CurrentID    int
@@ -35,7 +39,7 @@ type selectorRow struct {
 }
 
 func selectorRowFrom(m mediaLite) selectorRow {
-	title := mediaLiteTitle(m)
+	title := MediaTitle(m)
 	alt := strings.TrimSpace(m.Title.Romaji)
 	if strings.EqualFold(alt, title) {
 		alt = ""
@@ -47,27 +51,20 @@ func selectorRowFrom(m mediaLite) selectorRow {
 		Year:     m.StartDate.Year,
 		Format:   m.Format,
 		Episodes: m.Episodes,
-		Cover:    firstNonEmpty(m.CoverImage.Medium, m.CoverImage.Large),
+		Cover:    util.FirstNonEmpty(m.CoverImage.Medium, m.CoverImage.Large),
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-// startAniListSelector serves a small local page for picking the right
+// StartSelector serves a small local page for picking the right
 // AniList entry and opens it in the browser. onSelect is called with the
 // chosen media ID. The server shuts down shortly after a pick, or after 10
 // minutes of no use.
-func startAniListSelector(sel selectorContext, ua string, onSelect func(id int)) error {
+func StartSelector(sel Selector, ua string, onSelect func(id int)) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
-	token := randBase64URL(18)
+	token := util.RandBase64URL(18)
 
 	var (
 		cacheMu sync.Mutex
@@ -98,30 +95,30 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		touch()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(localPage("selector.html"))
+		_, _ = w.Write(web.Page("selector.html"))
 	})
 
 	mux.HandleFunc("/api/context", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+			util.WriteJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
 			return
 		}
 		var current any
 		if sel.CurrentID > 0 {
-			current = selectorRow{ID: sel.CurrentID, Title: firstNonEmpty(sel.CurrentTitle, "AniList #"+strconv.Itoa(sel.CurrentID)), Cover: sel.CurrentCover}
+			current = selectorRow{ID: sel.CurrentID, Title: util.FirstNonEmpty(sel.CurrentTitle, "AniList #"+strconv.Itoa(sel.CurrentID)), Cover: sel.CurrentCover}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"query": sel.Query, "file": sel.File, "current": current})
+		util.WriteJSON(w, http.StatusOK, map[string]any{"query": sel.Query, "file": sel.File, "current": current})
 	})
 
 	mux.HandleFunc("/api/search", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+			util.WriteJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
 			return
 		}
 		touch()
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
 		if len([]rune(q)) < 2 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Type at least 2 characters."})
+			util.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "Type at least 2 characters."})
 			return
 		}
 		key := strings.ToLower(q)
@@ -130,12 +127,12 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		rows, ok := cache[key]
 		cacheMu.Unlock()
 		if ok {
-			writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+			util.WriteJSON(w, http.StatusOK, map[string]any{"results": rows})
 			return
 		}
 
-		if wait := anilistCooldown(); wait > 0 {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		if wait := Cooldown(); wait > 0 {
+			util.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
 				"error":      "AniList rate limit reached.",
 				"retryAfter": int(math.Ceil(wait.Seconds())),
 			})
@@ -147,18 +144,18 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		defer cancel()
 		ms, err := searchAniList(c, q, ua)
 		if err != nil {
-			if errors.Is(err, errAniListRateLimited) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			if errors.Is(err, ErrRateLimited) {
+				util.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
 					"error":      "AniList rate limit reached.",
-					"retryAfter": max(1, int(math.Ceil(anilistCooldown().Seconds()))),
+					"retryAfter": max(1, int(math.Ceil(Cooldown().Seconds()))),
 				})
 				return
 			}
 			if r.Context().Err() != nil {
 				return // the page gave up on this search
 			}
-			logAppend("selector: search failed: ", err.Error())
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "Could not reach AniList. Try again in a moment."})
+			util.Log("selector: search failed: ", err.Error())
+			util.WriteJSON(w, http.StatusBadGateway, map[string]any{"error": "Could not reach AniList. Try again in a moment."})
 			return
 		}
 
@@ -169,23 +166,23 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		cacheMu.Lock()
 		cache[key] = rows
 		cacheMu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+		util.WriteJSON(w, http.StatusOK, map[string]any{"results": rows})
 	})
 
 	mux.HandleFunc("/api/select", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			util.WriteJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
 		if !authorized(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+			util.WriteJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
 			return
 		}
 		var body struct {
 			ID int `json:"id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID <= 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid id"})
+			util.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid id"})
 			return
 		}
 		if onSelect != nil {
@@ -195,7 +192,7 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 		case done <- struct{}{}:
 		default:
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		util.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -223,6 +220,6 @@ func startAniListSelector(sel selectorContext, ua string, onSelect func(id int))
 
 	// The token travels in the URL fragment, which browsers never send to servers.
 	page := "http://" + ln.Addr().String() + "/#t=" + url.QueryEscape(token)
-	openBrowser(page)
+	winapi.OpenBrowser(page)
 	return nil
 }

@@ -24,7 +24,8 @@ internal/stats/
   summary.go    aggregates (totals, per day/year/anime, records, streaks)
   journal.go    append-only monthly journals, repair of damaged files
   store.go      the actor goroutine: queue, batching, snapshots, recovery
-statistics.go   (main package) the hooks that feed events in
+internal/record/             opens the statistics and records events
+internal/app/statistics.go   the watch sessions fed into them
 ```
 
 ## Storage

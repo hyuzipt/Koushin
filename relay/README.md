@@ -21,7 +21,7 @@ A tiny message relay that lets Koushin users watch together without port forward
    ```
 
 4. **Check it:** open that address in a browser. It should say *Koushin watch party relay is running.*
-5. **Point Koushin at it:** in `config.go`, set `defaultRelayURL` to that address, then rebuild Koushin.
+5. **Point Koushin at it:** in `internal/config/config.go`, set `defaultRelayURL` to that address, then rebuild Koushin.
 
 To update the relay later, run `npx wrangler deploy` again from this folder. Rooms in progress keep working.
 

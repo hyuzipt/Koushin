@@ -117,7 +117,7 @@ From macOS or Linux, cross-compile by prefixing the build with `GOOS=windows GOA
 
 Builds made this way have statistics switched off; everything else works the same. Official releases are built with `.\build.ps1`, which adds the private statistics key (see [internal/stats/README.md](internal/stats/README.md)) and refreshes the exe's version information from `winres/winres.json`.
 
-Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `config.go`.
+Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `internal/config/config.go`.
 
 </details>
 

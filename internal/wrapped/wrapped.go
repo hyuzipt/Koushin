@@ -38,6 +38,7 @@ import (
 	"github.com/getlantern/systray"
 
 	"koushin/internal/stats"
+	"koushin/internal/util"
 )
 
 //go:embed web/core web/2026
@@ -449,7 +450,7 @@ func wrappedServe(year int, b *wrappedBundle, onStop func()) (*wrappedServer, er
 	if err != nil {
 		return nil, err
 	}
-	token := randBase64URL(18)
+	token := util.RandBase64URL(18)
 	authorized := func(r *http.Request) bool {
 		return subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Koushin-Token")), []byte(token)) == 1
 	}
@@ -511,7 +512,7 @@ func wrappedServe(year int, b *wrappedBundle, onStop func()) (*wrappedServer, er
 	mux.HandleFunc("/api/data", func(w http.ResponseWriter, r *http.Request) {
 		headers(w)
 		if !authorized(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+			util.WriteJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
 			return
 		}
 		s.mu.Lock()

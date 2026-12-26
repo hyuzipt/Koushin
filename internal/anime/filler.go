@@ -1,4 +1,4 @@
-package main
+package anime
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"koushin/internal/config"
 )
 
 type fillerInfo struct {
@@ -89,7 +91,7 @@ func fetchFillerShows(ctx context.Context) ([]fillerSearchResult, error) {
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://www.animefillerlist.com/shows", nil)
 	req.Header.Set("User-Agent", "koushin-filler-check/1.0")
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +150,7 @@ func searchFillerSlug(ctx context.Context, titles []string) (string, error) {
 	}
 
 	norm := func(s string) string {
-		return strings.ToLower(strings.TrimSpace(cleanTitleForSearch(s)))
+		return strings.ToLower(strings.TrimSpace(CleanTitleForSearch(s)))
 	}
 	tokenSet := func(s string) map[string]bool {
 		s = norm(s)
@@ -259,7 +261,7 @@ func fetchFillerEpisodes(ctx context.Context, slug string) (map[int]bool, error)
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", fullURL, nil)
 	req.Header.Set("User-Agent", "koushin-filler-check/1.0")
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +308,7 @@ func fetchFillerEpisodes(ctx context.Context, slug string) (map[int]bool, error)
 	return filler, nil
 }
 
-func getFillerInfo(ctx context.Context, aniID int, titles []string) (*fillerInfo, error) {
+func GetFillerInfo(ctx context.Context, aniID int, titles []string) (*fillerInfo, error) {
 	fillerCache.mu.Lock()
 	if fi, ok := fillerCache.byAniID[aniID]; ok {
 		if fi.FillerEps == nil {
@@ -350,7 +352,7 @@ func getFillerInfo(ctx context.Context, aniID int, titles []string) (*fillerInfo
 	return fi, nil
 }
 
-func markFillerWarned(aniID, ep int) bool {
+func MarkFillerWarned(aniID, ep int) bool {
 	key := fmt.Sprintf("%d:%d", aniID, ep)
 	fillerWarned.mu.Lock()
 	defer fillerWarned.mu.Unlock()
@@ -361,9 +363,9 @@ func markFillerWarned(aniID, ep int) bool {
 	return true
 }
 
-// fillerKnown reports whether an episode is filler, using only data already
+// FillerKnown reports whether an episode is filler, using only data already
 // looked up for filler warnings (nil if unknown). It never goes online.
-func fillerKnown(aniID, ep int) *bool {
+func FillerKnown(aniID, ep int) *bool {
 	fillerCache.mu.Lock()
 	defer fillerCache.mu.Unlock()
 	fi := fillerCache.byAniID[aniID]

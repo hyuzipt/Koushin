@@ -1,12 +1,9 @@
-package main
+package app
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
-	"koushin/internal/stats"
-	"koushin/internal/wrapped"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,10 +12,18 @@ import (
 	"time"
 
 	"github.com/getlantern/systray"
-)
 
-//go:embed assets/koushin.ico
-var iconICO []byte
+	"koushin/assets"
+	"koushin/internal/anilist"
+	"koushin/internal/anime"
+	"koushin/internal/config"
+	"koushin/internal/discord"
+	"koushin/internal/record"
+	"koushin/internal/stats"
+	"koushin/internal/util"
+	"koushin/internal/winapi"
+	"koushin/internal/wrapped"
+)
 
 const trayTitleBase = "Koushin"
 
@@ -59,8 +64,8 @@ type trackState struct {
 var curTrack trackState
 
 func setTrayIcon() {
-	if len(iconICO) > 0 {
-		systray.SetIcon(iconICO)
+	if len(assets.Icon) > 0 {
+		systray.SetIcon(assets.Icon)
 		return
 	}
 	if b, err := os.ReadFile("koushin.ico"); err == nil {
@@ -156,7 +161,7 @@ func traySetWatching(name, ep string, percent int, totalEps int) {
 }
 
 func traySetResolving(name, ep string, wait time.Duration, attempt int) {
-	base := firstNonEmpty(strings.TrimSpace(name), trayTitleBase)
+	base := util.FirstNonEmpty(strings.TrimSpace(name), trayTitleBase)
 	epPart := ""
 	if ep = strings.TrimSpace(ep); ep != "" {
 		epPart = " · Ep " + ep + "/??"
@@ -172,18 +177,18 @@ func loginInProgress() bool {
 
 // refreshAuthMenu syncs every menu item with the stored settings.
 func refreshAuthMenu() {
-	store.mu.RLock()
-	signedIn := store.AccessToken != ""
-	username := store.Username
-	showAni := store.ShowAniProfile
-	rpcOn := store.DiscordRPC
-	trackOn := store.AniListTracking
-	warnFiller := store.WarnFiller
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	signedIn := config.Store.AccessToken != ""
+	username := config.Store.Username
+	showAni := config.Store.ShowAniProfile
+	rpcOn := config.Store.DiscordRPC
+	trackOn := config.Store.AniListTracking
+	warnFiller := config.Store.WarnFiller
+	config.Store.Mu.RUnlock()
 
 	setChecked(menuDiscordRPC, rpcOn)
 	setChecked(menuFillerWarn, warnFiller)
-	setChecked(menuSuwayomi, store.suwayomiEnabled())
+	setChecked(menuSuwayomi, config.Store.SuwayomiOn())
 	setChecked(menuAniListTrack, trackOn)
 	setEnabled(menuAniListTrack, signedIn)
 	setChecked(menuToggleProfile, signedIn && showAni)
@@ -219,15 +224,15 @@ func onAniListClicked(ctx context.Context) {
 	}
 	loginCancelMu.Unlock()
 
-	store.mu.RLock()
-	signedIn := store.AccessToken != ""
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	signedIn := config.Store.AccessToken != ""
+	config.Store.Mu.RUnlock()
 	if signedIn {
-		store.mu.RLock()
-		uid := store.UserID
-		store.mu.RUnlock()
-		statsAniList(stats.KindAniListLogout, stats.AniListInfo{UserID: uid})
-		store.ClearAniList()
+		config.Store.Mu.RLock()
+		uid := config.Store.UserID
+		config.Store.Mu.RUnlock()
+		record.AniList(stats.KindAniListLogout, stats.AniListInfo{UserID: uid})
+		config.Store.ClearAniList()
 		refreshAuthMenu()
 		return
 	}
@@ -241,7 +246,7 @@ func onAniListClicked(ctx context.Context) {
 	menuAniList.SetTitle("Cancel login…")
 
 	go func() {
-		err := oauthLogin(loginCtx)
+		err := anilist.Login(loginCtx)
 		loginCancel()
 
 		loginCancelMu.Lock()
@@ -252,16 +257,16 @@ func onAniListClicked(ctx context.Context) {
 
 		switch {
 		case errors.Is(err, context.Canceled):
-			logAppend("AniList login cancelled by user")
+			util.Log("AniList login cancelled by user")
 		case err != nil:
-			logAppend("AniList login failed: ", err.Error())
+			util.Log("AniList login failed: ", err.Error())
 		}
-		store.Load()
+		config.Store.Load()
 		if err == nil {
-			store.mu.RLock()
-			uid := store.UserID
-			store.mu.RUnlock()
-			statsAniList(stats.KindAniListLogin, stats.AniListInfo{UserID: uid})
+			config.Store.Mu.RLock()
+			uid := config.Store.UserID
+			config.Store.Mu.RUnlock()
+			record.AniList(stats.KindAniListLogin, stats.AniListInfo{UserID: uid})
 		}
 		refreshAuthMenu()
 	}()
@@ -271,9 +276,9 @@ func onCorrectAnimeClicked() {
 	curTrack.mu.RLock()
 	active := curTrack.Active
 	seriesKey := curTrack.SeriesKey
-	query := cleanTitleForSearch(firstNonEmpty(curTrack.ParsedTitle, curTrack.MediaTitle))
+	query := anime.CleanTitleForSearch(util.FirstNonEmpty(curTrack.ParsedTitle, curTrack.MediaTitle))
 	file := curTrack.LastFileKey
-	sel := selectorContext{
+	sel := anilist.Selector{
 		Query:        query,
 		File:         file,
 		CurrentID:    curTrack.LastAniID,
@@ -286,17 +291,17 @@ func onCorrectAnimeClicked() {
 	}
 
 	go func() {
-		statsFeature("select-anime")
-		err := startAniListSelector(sel, loadConfig().UserAgent, func(id int) {
-			statsAniList(stats.KindAniListFix, stats.AniListInfo{FromID: sel.CurrentID, AniID: id, Title: sel.Query})
-			overrides.Set(seriesKey, id)
+		record.Feature("select-anime")
+		err := anilist.StartSelector(sel, config.Load().UserAgent, func(id int) {
+			record.AniList(stats.KindAniListFix, stats.AniListInfo{FromID: sel.CurrentID, AniID: id, Title: sel.Query})
+			config.Overrides.Set(seriesKey, id)
 			select {
 			case resolveCh <- resolveRequest{SeriesKey: seriesKey, MediaID: id}:
 			default:
 			}
 		})
 		if err != nil {
-			logAppend("selector: ", err.Error())
+			util.Log("selector: ", err.Error())
 		}
 	}()
 }
@@ -305,10 +310,10 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	setTrayIcon()
 	setTooltip(trayTitleBase)
 
-	store.mu.RLock()
-	rpcOn, showAni, trackOn := store.DiscordRPC, store.ShowAniProfile, store.AniListTracking
-	warnFiller, runOnStartup := store.WarnFiller, store.RunOnStartup
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	rpcOn, showAni, trackOn := config.Store.DiscordRPC, config.Store.ShowAniProfile, config.Store.AniListTracking
+	warnFiller, runOnStartup := config.Store.WarnFiller, config.Store.RunOnStartup
+	config.Store.Mu.RUnlock()
 
 	wrapped.AddMenu(ctx) // "Koushin Wrapped <year>": hidden until that year's Wrapped is ready
 	menuDiscordRPC = systray.AddMenuItemCheckbox("Enable Discord Rich Presence",
@@ -325,7 +330,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	menuFillerWarn = systray.AddMenuItemCheckbox("Warn for filler episodes",
 		"Show a warning when watching filler episodes (when available)", warnFiller)
 	menuSuwayomi = systray.AddMenuItemCheckbox("Show manga from Suwayomi",
-		"Show the manga you're reading in Suwayomi on Discord", store.suwayomiEnabled())
+		"Show the manga you're reading in Suwayomi on Discord", config.Store.SuwayomiOn())
 	systray.AddSeparator()
 
 	addThemeMenu() // OP/ED of the episode playing; hidden otherwise
@@ -340,7 +345,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 	menuQuit = systray.AddMenuItem("Quit", "Exit Koushin")
 
 	refreshAuthMenu()
-	go refreshViewerFromToken(ctx)
+	go anilist.RefreshViewer(ctx, refreshAuthMenu)
 
 	// Invite links: from later launches, and from this launch's own argument.
 	if instanceListener != nil {
@@ -354,25 +359,25 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 		for {
 			select {
 			case <-menuDiscordRPC.ClickedCh:
-				rpcOn := store.toggle(&store.DiscordRPC)
-				statsSetting("discord_rpc", rpcOn)
+				rpcOn := config.Store.Toggle(&config.Store.DiscordRPC)
+				record.Setting("discord_rpc", rpcOn)
 				if !rpcOn {
 					// Clear the activity right away instead of waiting for the next tick.
 					go func() {
-						appID := loadConfig().DiscordAppID
-						m := &discordManager{}
-						m.setActivity(appID, nil)
-						m.close(appID)
+						appID := config.Load().DiscordAppID
+						m := &discord.Manager{}
+						m.SetActivity(appID, nil)
+						m.Close(appID)
 					}()
 				}
 				refreshAuthMenu()
 
 			case <-menuToggleProfile.ClickedCh:
-				store.mu.RLock()
-				allowed := store.AccessToken != "" && store.DiscordRPC
-				store.mu.RUnlock()
+				config.Store.Mu.RLock()
+				allowed := config.Store.AccessToken != "" && config.Store.DiscordRPC
+				config.Store.Mu.RUnlock()
 				if allowed {
-					statsSetting("show_profile", store.toggle(&store.ShowAniProfile))
+					record.Setting("show_profile", config.Store.Toggle(&config.Store.ShowAniProfile))
 				}
 				refreshAuthMenu()
 
@@ -383,24 +388,24 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 				onCorrectAnimeClicked()
 
 			case <-menuAniListTrack.ClickedCh:
-				statsSetting("anilist_tracking", store.toggle(&store.AniListTracking))
+				record.Setting("anilist_tracking", config.Store.Toggle(&config.Store.AniListTracking))
 				refreshAuthMenu()
 
 			case <-menuFillerWarn.ClickedCh:
-				statsSetting("warn_filler", store.toggle(&store.WarnFiller))
+				record.Setting("warn_filler", config.Store.Toggle(&config.Store.WarnFiller))
 				refreshAuthMenu()
 
 			case <-menuSuwayomi.ClickedCh:
-				statsSetting("suwayomi", store.toggle(&store.SuwayomiEnabled))
+				record.Setting("suwayomi", config.Store.Toggle(&config.Store.SuwayomiEnabled))
 				refreshAuthMenu()
 
 			case <-menuRunOnStartup.ClickedCh:
-				on := store.toggle(&store.RunOnStartup)
-				statsSetting("run_on_startup", on)
+				on := config.Store.Toggle(&config.Store.RunOnStartup)
+				record.Setting("run_on_startup", on)
 				setChecked(menuRunOnStartup, on)
-				if err := setWindowsRunOnStartup(on); err != nil {
-					logAppend("startup: failed to update HKCU Run entry: ", err.Error())
-					messageBox("Koushin: Startup setting failed", "Could not update Windows startup setting:\n\n"+err.Error(), mbOK|mbIconError)
+				if err := winapi.SetRunOnStartup(on); err != nil {
+					util.Log("startup: failed to update HKCU Run entry: ", err.Error())
+					winapi.MessageBox("Koushin: Startup setting failed", "Could not update Windows startup setting:\n\n"+err.Error(), winapi.MBOK|winapi.MBIconError)
 				}
 
 			case <-menuCheckUpdate.ClickedCh:
@@ -428,7 +433,7 @@ func onReadyTray(ctx context.Context, cancel context.CancelFunc) {
 
 	// Check for updates shortly after startup.
 	go func() {
-		sleepCtx(ctx, 5*time.Second)
+		util.Sleep(ctx, 5*time.Second)
 		if ctx.Err() != nil {
 			return
 		}

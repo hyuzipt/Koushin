@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bytes"
@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"koushin/internal/stats"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,6 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"koushin/internal/config"
+	"koushin/internal/record"
+	"koushin/internal/stats"
+	"koushin/internal/util"
+	"koushin/internal/winapi"
 )
 
 type ghRelease struct {
@@ -79,12 +84,12 @@ func isNewerVersion(current, latest string) bool {
 }
 
 func fetchLatestRelease(ctx context.Context) (tag string, exe releaseAsset, err error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", githubOwner, githubRepo)
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", config.GitHubOwner, config.GitHubRepo)
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	req.Header.Set("User-Agent", "koushin-updater")
 
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return "", releaseAsset{}, err
 	}
@@ -170,7 +175,7 @@ func performSelfUpdate(ctx context.Context, asset releaseAsset) (start func() er
 	if err := os.Rename(newPath, exePath); err != nil {
 		os.Remove(newPath)
 		if rerr := os.Rename(oldPath, exePath); rerr != nil {
-			logAppend("update: could not restore the previous version: ", rerr.Error())
+			util.Log("update: could not restore the previous version: ", rerr.Error())
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, errors.New("the downloaded update disappeared (an antivirus may have removed it)")
@@ -181,7 +186,7 @@ func performSelfUpdate(ctx context.Context, asset releaseAsset) (start func() er
 	rollback := func() {
 		os.Remove(exePath)
 		if err := os.Rename(oldPath, exePath); err != nil {
-			logAppend("update: could not restore the previous version: ", err.Error())
+			util.Log("update: could not restore the previous version: ", err.Error())
 		}
 	}
 	start = func() error {
@@ -215,12 +220,12 @@ func downloadUpdate(ctx context.Context, asset releaseAsset, dest string) error 
 		}
 		wantSum = sum
 	} else {
-		logAppend("update: release has no SHA-256 digest; checking size only")
+		util.Log("update: release has no SHA-256 digest; checking size only")
 	}
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", asset.BrowserDownloadURL, nil)
 	req.Header.Set("User-Agent", "koushin-updater")
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download failed: %w", err)
 	}
@@ -318,7 +323,7 @@ func cleanupUpdateFiles() {
 			time.Sleep(3 * time.Second)
 		}
 		for _, f := range files {
-			logAppend("update: could not remove leftover file ", filepath.Base(f))
+			util.Log("update: could not remove leftover file ", filepath.Base(f))
 		}
 	}()
 }
@@ -326,24 +331,24 @@ func cleanupUpdateFiles() {
 func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 	tag, asset, err := fetchLatestRelease(ctx)
 	if err != nil {
-		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "failed", From: appVersion})
+		record.Update(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "failed", From: config.Version})
 		if manual {
-			messageBox("Koushin: Update check failed",
+			winapi.MessageBox("Koushin: Update check failed",
 				"Could not check for updates:\n"+err.Error(),
-				mbOK|mbIconError)
+				winapi.MBOK|winapi.MBIconError)
 		}
 		return
 	}
 
-	cur := normalizeVersion(appVersion)
+	cur := normalizeVersion(config.Version)
 	latest := normalizeVersion(tag)
 
 	if !isNewerVersion(cur, latest) {
-		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "current", From: cur, To: latest})
+		record.Update(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "current", From: cur, To: latest})
 		if manual {
-			messageBox("Koushin",
+			winapi.MessageBox("Koushin",
 				fmt.Sprintf("You are up to date.\nCurrent version: %s\nLatest version: %s", cur, latest),
-				mbOK|mbIconInfo)
+				winapi.MBOK|winapi.MBIconInfo)
 		}
 		return
 	}
@@ -352,44 +357,44 @@ func checkForUpdatesInteractive(ctx context.Context, manual bool) {
 		menuCheckUpdate.SetTitle("Update available (" + latest + ")…")
 	}
 
-	res := messageBox("Koushin: Update available",
+	res := winapi.MessageBox("Koushin: Update available",
 		fmt.Sprintf("A new version of Koushin is available.\n\nCurrent: %s\nLatest: %s\n\nUpdate now?", cur, latest),
-		mbYesNo|mbIconQuestion)
-	if res != idYes {
-		statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "declined", From: cur, To: latest})
+		winapi.MBYesNo|winapi.MBIconQuestion)
+	if res != winapi.IDYes {
+		record.Update(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "declined", From: cur, To: latest})
 		return
 	}
-	statsUpdate(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "available", From: cur, To: latest})
+	record.Update(stats.KindUpdateCheck, stats.UpdateInfo{Manual: manual, Result: "available", From: cur, To: latest})
 
 	uCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	start, err := performSelfUpdate(uCtx, asset)
 	if err != nil {
-		logAppend("update: ", err.Error())
-		messageBox("Koushin: Update failed",
+		util.Log("update: ", err.Error())
+		winapi.MessageBox("Koushin: Update failed",
 			"Failed to update:\n"+err.Error(),
-			mbOK|mbIconError)
+			winapi.MBOK|winapi.MBIconError)
 		return
 	}
 
-	messageBox("Koushin: Updating",
+	winapi.MessageBox("Koushin: Updating",
 		"Koushin will now close and restart with the updated version.",
-		mbOK|mbIconInfo)
+		winapi.MBOK|winapi.MBIconInfo)
 
 	if err := start(); err != nil {
-		logAppend("update: ", err.Error())
-		messageBox("Koushin: Update failed",
+		util.Log("update: ", err.Error())
+		winapi.MessageBox("Koushin: Update failed",
 			"Failed to update:\n"+err.Error(),
-			mbOK|mbIconError)
+			winapi.MBOK|winapi.MBIconError)
 		return
 	}
-	statsUpdate(stats.KindUpdateInstall, stats.UpdateInfo{Result: "installed", From: cur, To: latest})
+	record.Update(stats.KindUpdateInstall, stats.UpdateInfo{Result: "installed", From: cur, To: latest})
 
 	// The new version waits for this one to close. os.Exit skips the normal
 	// shutdown, so close the statistics first.
 	partyShutdown()
-	closeStats()
+	record.Close()
 	os.Exit(0)
 }
 

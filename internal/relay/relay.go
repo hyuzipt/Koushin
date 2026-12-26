@@ -1,11 +1,12 @@
-package main
+package relay
 
-// party.go is the client for Koushin's watch party relay (see relay/).
+// relay.go is the client for Koushin's watch party relay (see relay/).
 //
 // The host's Koushin sends what it is playing to a small relay on Cloudflare,
 // which forwards it to everyone in the same room. Everyone connects out to
 // the relay, so nobody needs port forwarding. This file has no Windows-only
-// code; the tray and presence glue lives in watchparty.go.
+// code; the tray and presence glue lives in
+// internal/app/watchparty.go.
 
 import (
 	"context"
@@ -21,6 +22,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"koushin/internal/config"
+	"koushin/internal/util"
 )
 
 const (
@@ -34,8 +38,8 @@ const (
 	partyPingInterval = 30 * time.Second
 )
 
-// partyState is what the host is playing, as shared with viewers.
-type partyState struct {
+// State is what the host is playing, as shared with viewers.
+type State struct {
 	Anime    string  `json:"anime,omitempty"`
 	Episode  string  `json:"ep,omitempty"`
 	AniID    int     `json:"aniId,omitempty"`
@@ -47,26 +51,26 @@ type partyState struct {
 	Ready    bool    `json:"ready,omitempty"`
 }
 
-// active reports whether the host is actually playing something.
-func (s partyState) active() bool { return s.Ready && strings.TrimSpace(s.Anime) != "" }
+// Active reports whether the host is actually playing something.
+func (s State) Active() bool { return s.Ready && strings.TrimSpace(s.Anime) != "" }
 
-// partySync is sent when the host passes 80% of an episode.
-type partySync struct {
+// Sync is sent when the host passes 80% of an episode.
+type Sync struct {
 	AniID    int `json:"aniId"`
 	Episode  int `json:"episode"`
 	TotalEps int `json:"totalEps"`
 }
 
-// partyPublisher decides when the host's state is worth sending: on changes
+// Publisher decides when the host's state is worth sending: on changes
 // (episode, pause/play, seeks) plus a heartbeat while playing, instead of a
 // constant stream.
-type partyPublisher struct {
+type Publisher struct {
 	sent   bool
-	last   partyState
+	last   State
 	lastAt time.Time
 }
 
-func (p *partyPublisher) shouldSend(s partyState, now time.Time) bool {
+func (p *Publisher) ShouldSend(s State, now time.Time) bool {
 	if !p.sent {
 		return true
 	}
@@ -91,11 +95,11 @@ func (p *partyPublisher) shouldSend(s partyState, now time.Time) bool {
 	return !s.Paused && now.Sub(p.lastAt) >= partyHeartbeat
 }
 
-func (p *partyPublisher) markSent(s partyState, now time.Time) {
+func (p *Publisher) MarkSent(s State, now time.Time) {
 	p.sent, p.last, p.lastAt = true, s, now
 }
 
-func (p *partyPublisher) reset() { *p = partyPublisher{} }
+func (p *Publisher) Reset() { *p = Publisher{} }
 
 // ---------------------------------------------------------------------------
 // Room codes and links
@@ -105,10 +109,10 @@ func (p *partyPublisher) reset() { *p = partyPublisher{} }
 // with each other. Must match the relay.
 const partyCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
-// normalizePartyCode accepts a code typed in any case, with or without the
+// NormalizeCode accepts a code typed in any case, with or without the
 // dash, or pasted as an invite link / koushin:// link, and returns it as
 // "XXXX-XXXX".
-func normalizePartyCode(raw string) (string, bool) {
+func NormalizeCode(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		s = s[:i]
@@ -135,7 +139,7 @@ func normalizePartyCode(raw string) (string, bool) {
 	return c[:4] + "-" + c[4:], true
 }
 
-func partyInviteURL(relay, code string) string {
+func InviteURL(relay, code string) string {
 	return strings.TrimRight(relay, "/") + "/join/" + code
 }
 
@@ -171,8 +175,8 @@ func relayError(resp *http.Response) error {
 	return errors.New(msg)
 }
 
-// createPartyRoom asks the relay for a new room.
-func createPartyRoom(ctx context.Context, relay, ua string) (code, hostToken string, err error) {
+// CreateRoom asks the relay for a new room.
+func CreateRoom(ctx context.Context, relay, ua string) (code, hostToken string, err error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(relay, "/")+"/api/rooms", nil)
 	if err != nil {
 		return "", "", err
@@ -180,7 +184,7 @@ func createPartyRoom(ctx context.Context, relay, ua string) (code, hostToken str
 	if ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := config.HTTPClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("couldn't reach the watch party server: %w", err)
 	}
@@ -195,7 +199,7 @@ func createPartyRoom(ctx context.Context, relay, ua string) (code, hostToken str
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return "", "", err
 	}
-	if _, ok := normalizePartyCode(out.Code); !ok || out.HostToken == "" {
+	if _, ok := NormalizeCode(out.Code); !ok || out.HostToken == "" {
 		return "", "", errors.New("the watch party server sent an invalid room")
 	}
 	return out.Code, out.HostToken, nil
@@ -208,25 +212,25 @@ func createPartyRoom(ctx context.Context, relay, ua string) (code, hostToken str
 type partyRole string
 
 const (
-	partyRoleHost   partyRole = "host"
-	partyRoleViewer partyRole = "viewer"
+	RoleHost   partyRole = "host"
+	RoleViewer partyRole = "viewer"
 )
 
-// partyHandlers receive events from the relay. They run on the connection's
+// Handlers receive events from the relay. They run on the connection's
 // goroutine and must not block for long. Any of them may be nil.
-type partyHandlers struct {
-	OnState     func(partyState) // viewer: the host's latest state
-	OnSync      func(partySync)  // viewer: host passed 80% of an episode
+type Handlers struct {
+	OnState     func(State) // viewer: the host's latest state
+	OnSync      func(Sync)  // viewer: host passed 80% of an episode
 	OnHost      func(online bool)
 	OnCount     func(viewers int) // host: number of viewers
 	OnConnected func(connected bool)
 	OnEnded     func(reason string) // the party is over; the connection has stopped
-	OnPeople    func([]partyPerson) // AniList accounts shared by people in the room (you included)
+	OnPeople    func([]Person)      // AniList accounts shared by people in the room (you included)
 }
 
-// partyPerson is the AniList account a participant chose to share. It's used
+// Person is the AniList account a participant chose to share. It's used
 // only for statistics (who you watch with).
-type partyPerson struct {
+type Person struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
 	Host bool   `json:"host,omitempty"`
@@ -241,10 +245,10 @@ type partyMsg struct {
 	State      json.RawMessage `json:"state"`
 }
 
-type partyConn struct {
+type Conn struct {
 	relay, code, token, ua string
 	role                   partyRole
-	h                      partyHandlers
+	h                      Handlers
 	me                     []byte // our "me" message, re-sent on every connection (nil: not sharing)
 
 	out    chan []byte
@@ -256,20 +260,20 @@ type partyConn struct {
 	lastState []byte // host: re-sent after a reconnect
 }
 
-// dialParty connects to a room. The first connection attempt happens before
+// Dial connects to a room. The first connection attempt happens before
 // it returns, so a wrong code or a full room is reported straight away;
 // after that, dropped connections are retried in the background.
 // me is the AniList account to share with the room, or nil.
-func dialParty(parent context.Context, relay, code string, role partyRole, token, ua string, me *partyPerson, h partyHandlers) (*partyConn, error) {
+func Dial(parent context.Context, relay, code string, role partyRole, token, ua string, me *Person, h Handlers) (*Conn, error) {
 	ctx, cancel := context.WithCancel(parent)
-	c := &partyConn{
+	c := &Conn{
 		relay: relay, code: code, token: token, ua: ua, role: role, h: h,
 		out:    make(chan []byte, 32),
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
 	if me != nil {
-		c.me, _ = json.Marshal(map[string]any{"t": "me", "d": partyPerson{ID: me.ID, Name: me.Name}})
+		c.me, _ = json.Marshal(map[string]any{"t": "me", "d": Person{ID: me.ID, Name: me.Name}})
 	}
 	dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
 	ws, err := c.connect(dctx)
@@ -282,7 +286,7 @@ func dialParty(parent context.Context, relay, code string, role partyRole, token
 	return c, nil
 }
 
-func (c *partyConn) wsURL() (string, error) {
+func (c *Conn) wsURL() (string, error) {
 	u, err := url.Parse(strings.TrimRight(c.relay, "/"))
 	if err != nil {
 		return "", err
@@ -298,7 +302,7 @@ func (c *partyConn) wsURL() (string, error) {
 	return u.String(), nil
 }
 
-func (c *partyConn) connect(ctx context.Context) (*websocket.Conn, error) {
+func (c *Conn) connect(ctx context.Context) (*websocket.Conn, error) {
 	target, err := c.wsURL()
 	if err != nil {
 		return nil, err
@@ -307,7 +311,7 @@ func (c *partyConn) connect(ctx context.Context) (*websocket.Conn, error) {
 	if c.ua != "" {
 		hdr.Set("User-Agent", c.ua)
 	}
-	if c.role == partyRoleHost {
+	if c.role == RoleHost {
 		hdr.Set("Authorization", "Bearer "+c.token)
 	}
 	ws, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{HTTPHeader: hdr})
@@ -327,7 +331,7 @@ func (c *partyConn) connect(ctx context.Context) (*websocket.Conn, error) {
 	return ws, nil
 }
 
-func (c *partyConn) run(ctx context.Context, ws *websocket.Conn) {
+func (c *Conn) run(ctx context.Context, ws *websocket.Conn) {
 	defer close(c.done)
 	backoff := []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second}
 	attempt := 0
@@ -349,8 +353,8 @@ func (c *partyConn) run(ctx context.Context, ws *websocket.Conn) {
 			if c.h.OnConnected != nil {
 				c.h.OnConnected(false)
 			}
-			logAppend("party: connection lost, retrying: ", err.Error())
-			sleepCtx(ctx, backoff[min(attempt, len(backoff)-1)])
+			util.Log("party: connection lost, retrying: ", err.Error())
+			util.Sleep(ctx, backoff[min(attempt, len(backoff)-1)])
 			attempt++
 			if ctx.Err() != nil {
 				return
@@ -367,7 +371,7 @@ func (c *partyConn) run(ctx context.Context, ws *websocket.Conn) {
 }
 
 // session runs one WebSocket connection until it drops.
-func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
+func (c *Conn) session(ctx context.Context, ws *websocket.Conn) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer ws.CloseNow()
@@ -379,7 +383,7 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 	}
 
 	// After a reconnect, give viewers the host's current state again.
-	if c.role == partyRoleHost {
+	if c.role == RoleHost {
 		c.mu.Lock()
 		last := c.lastState
 		c.mu.Unlock()
@@ -437,28 +441,28 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 		}
 		switch m.T {
 		case "hello":
-			if c.role == partyRoleViewer {
+			if c.role == RoleViewer {
 				if c.h.OnHost != nil {
 					c.h.OnHost(m.HostOnline)
 				}
 				if c.h.OnState != nil {
-					var st partyState
+					var st State
 					if len(m.State) > 0 && string(m.State) != "null" && json.Unmarshal(m.State, &st) == nil {
 						c.h.OnState(st)
 					} else {
-						c.h.OnState(partyState{})
+						c.h.OnState(State{})
 					}
 				}
 			} else if c.h.OnCount != nil {
 				c.h.OnCount(m.Viewers)
 			}
 		case "state":
-			var st partyState
+			var st State
 			if c.h.OnState != nil && json.Unmarshal(m.D, &st) == nil {
 				c.h.OnState(st)
 			}
 		case "sync":
-			var s partySync
+			var s Sync
 			if c.h.OnSync != nil && json.Unmarshal(m.D, &s) == nil {
 				c.h.OnSync(s)
 			}
@@ -471,7 +475,7 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 				c.h.OnHost(m.Online)
 			}
 		case "people":
-			var people []partyPerson
+			var people []Person
 			if c.h.OnPeople != nil && json.Unmarshal(m.D, &people) == nil {
 				c.h.OnPeople(people)
 			}
@@ -481,10 +485,10 @@ func (c *partyConn) session(ctx context.Context, ws *websocket.Conn) error {
 	}
 }
 
-// send queues a message for the relay. State messages are remembered so they
+// Send queues a message for the relay. State messages are remembered so they
 // can be re-sent after a reconnect. If the queue is full (offline for a
 // while), the message is dropped; the next state update catches viewers up.
-func (c *partyConn) send(t string, d any) {
+func (c *Conn) Send(t string, d any) {
 	b, err := json.Marshal(map[string]any{"t": t, "d": d})
 	if err != nil {
 		return
@@ -500,9 +504,9 @@ func (c *partyConn) send(t string, d any) {
 	}
 }
 
-// close disconnects. If end is true (host only), the room is closed for
+// Close disconnects. If end is true (host only), the room is closed for
 // everyone first.
-func (c *partyConn) close(end bool) {
+func (c *Conn) Close(end bool) {
 	c.mu.Lock()
 	ws := c.ws
 	c.mu.Unlock()

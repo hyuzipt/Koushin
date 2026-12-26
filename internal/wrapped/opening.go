@@ -21,13 +21,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"koushin/internal/anime"
 	"koushin/internal/stats"
 )
 
@@ -279,16 +279,10 @@ func givesAway(titles []string, song, artist string) bool {
 
 var errAudioMissing = errors.New("audio not found")
 
-// AllowedAudioHost reports whether an audio address may be fetched.
-func AllowedAudioHost(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Host, "a.animethemes.moe")
-}
-
 var openingClient = &http.Client{
 	Timeout: 3 * time.Minute,
 	CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !AllowedAudioHost(r.URL.String()) {
+		if len(via) >= 5 || !anime.AllowedAudioHost(r.URL.String()) {
 			return errors.New("unexpected redirect")
 		}
 		return nil
@@ -297,7 +291,7 @@ var openingClient = &http.Client{
 
 // downloadOpening gets an opening's audio.
 func downloadOpening(ctx context.Context, raw, ua string) ([]byte, error) {
-	if !AllowedAudioHost(raw) {
+	if !anime.AllowedAudioHost(raw) {
 		return nil, errAudioMissing
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)

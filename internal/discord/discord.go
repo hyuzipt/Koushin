@@ -1,4 +1,4 @@
-package main
+package discord
 
 import (
 	"encoding/binary"
@@ -13,24 +13,27 @@ import (
 	"time"
 
 	"github.com/natefinch/npipe"
+
+	"koushin/internal/config"
+	"koushin/internal/util"
 )
 
-func discordRPCEnabled() bool {
-	store.mu.RLock()
-	on := store.DiscordRPC
-	store.mu.RUnlock()
+func Enabled() bool {
+	config.Store.Mu.RLock()
+	on := config.Store.DiscordRPC
+	config.Store.Mu.RUnlock()
 	return on
 }
 
-func discordApplyActivity(appID string, mgr *discordManager, activity map[string]any) {
+func ApplyActivity(appID string, mgr *Manager, activity map[string]any) {
 	if mgr == nil {
 		return
 	}
-	if !discordRPCEnabled() {
-		mgr.close(appID)
+	if !Enabled() {
+		mgr.Close(appID)
 		return
 	}
-	mgr.setActivity(appID, activity)
+	mgr.SetActivity(appID, activity)
 }
 
 const fallbackLargeImageKey = "koushin"
@@ -46,7 +49,7 @@ type discordIPC struct {
 	mu   sync.Mutex
 }
 
-type discordManager struct {
+type Manager struct {
 	mu          sync.Mutex
 	ipc         *discordIPC
 	lastAttempt time.Time
@@ -96,8 +99,8 @@ func absInt64(v int64) int64 {
 	return v
 }
 
-func (m *discordManager) ensureConnected(appID string) {
-	defer logRecoveredPanic("discordManager.ensureConnected")
+func (m *Manager) ensureConnected(appID string) {
+	defer util.LogPanic("discordManager.ensureConnected")
 
 	if strings.TrimSpace(appID) == "" || appID == "MISSING_APP_ID" {
 		return
@@ -130,8 +133,8 @@ func (m *discordManager) ensureConnected(appID string) {
 	}
 }
 
-func (m *discordManager) setActivity(appID string, activity map[string]any) {
-	defer logRecoveredPanic("discordManager.setActivity")
+func (m *Manager) SetActivity(appID string, activity map[string]any) {
+	defer util.LogPanic("discordManager.setActivity")
 
 	if strings.TrimSpace(appID) == "" || appID == "MISSING_APP_ID" {
 		return
@@ -185,8 +188,8 @@ func (m *discordManager) setActivity(appID string, activity map[string]any) {
 	}
 }
 
-func (m *discordManager) close(appID string) {
-	defer logRecoveredPanic("discordManager.close")
+func (m *Manager) Close(appID string) {
+	defer util.LogPanic("discordManager.close")
 
 	m.mu.Lock()
 	ipc := m.ipc
@@ -255,7 +258,7 @@ func (d *discordIPC) setActivity(appID string, activity map[string]any) error {
 	return d.write(opFrame, envelope)
 }
 
-type progSmooth struct {
+type Progress struct {
 	mu          sync.Mutex
 	lastQueryAt time.Time
 	lastPos     float64
@@ -264,7 +267,7 @@ type progSmooth struct {
 	initialized bool
 }
 
-func (p *progSmooth) updateFromMPV(pos, dur float64, paused bool) {
+func (p *Progress) UpdateFromMPV(pos, dur float64, paused bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastQueryAt = time.Now()
@@ -276,7 +279,7 @@ func (p *progSmooth) updateFromMPV(pos, dur float64, paused bool) {
 	p.initialized = true
 }
 
-func (p *progSmooth) estimate() (pos, dur float64, paused bool) {
+func (p *Progress) Estimate() (pos, dur float64, paused bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pos, dur, paused = p.lastPos, p.duration, p.paused
@@ -293,7 +296,7 @@ func (p *progSmooth) estimate() (pos, dur float64, paused bool) {
 	return
 }
 
-func (p *progSmooth) reset() {
+func (p *Progress) Reset() {
 	p.mu.Lock()
 	p.lastQueryAt = time.Time{}
 	p.lastPos = 0
@@ -312,7 +315,7 @@ func tsRange(now time.Time, cur, dur float64, paused bool) map[string]any {
 	return map[string]any{"start": start, "end": end}
 }
 
-func buildActivity(title, episode, coverURL, smallKey, aniURL string, cur, dur float64, paused bool, rewatching bool) map[string]any {
+func BuildActivity(title, episode, coverURL, smallKey, aniURL string, cur, dur float64, paused bool, rewatching bool) map[string]any {
 	details := title
 	epText := "Episode:"
 	if strings.TrimSpace(episode) != "" {
@@ -341,10 +344,10 @@ func buildActivity(title, episode, coverURL, smallKey, aniURL string, cur, dur f
 		assets["large_url"] = aniURL
 	}
 
-	store.mu.RLock()
-	showProfile := store.ShowAniProfile && strings.TrimSpace(store.AccessToken) != ""
-	username := store.Username
-	store.mu.RUnlock()
+	config.Store.Mu.RLock()
+	showProfile := config.Store.ShowAniProfile && strings.TrimSpace(config.Store.AccessToken) != ""
+	username := config.Store.Username
+	config.Store.Mu.RUnlock()
 
 	if smallKey != "" && showProfile {
 		assets["small_image"] = smallKey

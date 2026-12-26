@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"os"
@@ -13,7 +13,7 @@ import (
 func TestLocalPages(t *testing.T) {
 	lookup := regexp.MustCompile(`(?:\$|getElementById)\('(\w+)'\)`)
 	for _, name := range []string{"selector.html", "party.html", "login.html"} {
-		page := string(localPage(name))
+		page := string(Page(name))
 		if strings.Contains(page, "pages.css*/") || strings.Contains(page, "__BLOB__") {
 			t.Errorf("%s: a placeholder wasn't filled in", name)
 		}

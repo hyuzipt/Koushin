@@ -1,5 +1,5 @@
 /* The look shared by Koushin's local pages: Wrapped's chrome on black,
-   without the motion. localPage (pages.go) puts it in each page. */
+   without the motion. Page (pages.go) puts it in each page. */
 :root {
   color-scheme: dark;
   --ink: #eef2f6; --muted: #a3adb9; --dim: #8b96a3; --line: rgba(255,255,255,.13); --focus: #b8f3ff;

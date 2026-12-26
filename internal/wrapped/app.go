@@ -1,17 +1,11 @@
 package wrapped
 
 // app.go is where Wrapped meets the rest of Koushin: what it needs from the
-// app (App, set once with Setup), and small helpers of its own.
+// app (App, set once with Setup).
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
-	"strings"
 	"time"
 
 	"koushin/internal/stats"
@@ -84,27 +78,3 @@ const (
 	aniStatusPaused    = "PAUSED"
 	aniStatusRepeating = "REPEATING"
 )
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func randBase64URL(n int) string {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}

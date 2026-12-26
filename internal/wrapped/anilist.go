@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"koushin/internal/util"
 )
 
 // wrappedClient has a longer timeout than the shared client: a big list
@@ -266,7 +268,7 @@ type alMedia struct {
 }
 
 func (m *alMedia) title() string {
-	return strings.TrimSpace(firstNonEmpty(strings.TrimSpace(m.Title.English), m.Title.Romaji, m.Title.Native))
+	return strings.TrimSpace(util.FirstNonEmpty(strings.TrimSpace(m.Title.English), m.Title.Romaji, m.Title.Native))
 }
 
 type alEntry struct {
