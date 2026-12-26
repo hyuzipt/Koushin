@@ -4,7 +4,7 @@ package wrapped
 
 // trial.go: a test Wrapped, before the real one. For development only:
 // public releases are built without this file (see trial_release.go).
-// Build a copy that has it with .\build.ps1 -WrappedTest, then:
+// Build a copy that has it with -tags release,wrappedtest, then:
 //
 //	Koushin-test.exe --wrapped-test         make (or reopen) a test Wrapped of
 //	                                        this year so far and open it
@@ -65,7 +65,7 @@ func wrappedTestFlag(a string) bool {
 func wrappedTest() {
 	codec := wrappedCodec()
 	if codec == nil {
-		messageBox(wrappedTestTitle, "A test Wrapped needs a test build (.\\build.ps1 -WrappedTest): development builds have statistics off.\n\nIn a development build, use --wrapped-preview instead.", mbOK|mbIconError)
+		messageBox(wrappedTestTitle, "A test Wrapped needs a test build (-tags release,wrappedtest): development builds have statistics off.\n\nIn a development build, use --wrapped-preview instead.", mbOK|mbIconError)
 		return
 	}
 	app.LoadAccount()

@@ -115,7 +115,7 @@ go build -trimpath -ldflags="-w -H=windowsgui" -o Koushin.exe
 
 From macOS or Linux, cross-compile by prefixing the build with `GOOS=windows GOARCH=amd64`.
 
-Builds made this way have statistics switched off; everything else works the same. Official releases are built with `.\build.ps1`, which adds the private statistics key (see [internal/stats/README.md](internal/stats/README.md)) and refreshes the exe's version information from `winres/winres.json`.
+Builds made this way have statistics switched off; everything else works the same. Official releases also include the private statistics key (see [internal/stats/README.md](internal/stats/README.md)).
 
 Watch parties need a relay server. To run your own, follow [relay/README.md](relay/README.md), then set `defaultRelayURL` in `internal/config/config.go`.
 

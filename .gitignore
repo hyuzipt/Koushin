@@ -1,6 +1,8 @@
 dist/
 docs/
 main_test.go
+# Private release build script
+build.ps1
 # Statistics encryption key (never commit; keep a private backup)
 internal/stats/key_release.go
 # Wrangler (relay deploys) keeps account details here

@@ -72,7 +72,7 @@ installations**. No per-user keys, no DPAPI, no passwords.
    64 hex characters into it.
 3. **Back the key up somewhere private, outside the repository.** Losing it
    means no future release can read anyone's existing statistics.
-4. Build releases with `.\build.ps1` (or `go build -tags release ...`).
+4. Build releases with `go build -tags release ...`.
 
 Without the key (any build without `-tags release`, or a key still set to the
 placeholder) `ProductionCodec` returns `ErrNoKey` and Koushin simply runs with
