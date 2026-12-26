@@ -27,7 +27,7 @@ A small Windows tray app. You download it, run it, and forget it's there.
 - **Openings & endings**: the tray menu shows the OP and ED of the episode you're watching, from [AnimeThemes](https://animethemes.moe). Click one to watch it there
 - **Watch parties**: host a room and share an invite link. Friends' Discord status follows what you're watching, and their AniList can update too. No port forwarding needed
 - **Manga too**: shows what you're reading in [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)
-- **Koushin Wrapped**: your anime and manga year as a full-screen recap, with a card to save. It shows up in the tray menu at the end of the year (sign in to AniList for the full version)
+- **Koushin Wrapped**: your anime and manga year as a full-screen recap, with a card to save. It shows up in the tray menu at the end of the year
 - **Self-updating**: a one-click update check, a startup toggle and a Start Menu shortcut
 
 ## Quick start
