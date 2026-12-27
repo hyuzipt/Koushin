@@ -7,7 +7,7 @@ import (
 
 func TestWrappedDatesTable(t *testing.T) {
 	d := wrappedDatesFor(2026)
-	if d.PeriodStart != date(2026, 12, 27) || d.Cutoff != date(2026, 12, 27) || d.PeriodEnd != date(2027, 1, 15) {
+	if d.PeriodStart != date(2026, 12, 27) || d.Cutoff != date(2026, 12, 27) || d.PeriodEnd != date(2027, 1, 3) {
 		t.Errorf("2026 = %+v", d)
 	}
 	d = wrappedDatesFor(2027)
@@ -32,8 +32,8 @@ func TestWrappedYearFor(t *testing.T) {
 		{at(2026, 12, 26, 23, 59), 0, false}, // last minute before
 		{at(2026, 12, 27, 0, 0), 2026, true}, // first minute
 		{at(2027, 1, 3, 9, 0), 2026, true},   // early January belongs to last year
-		{at(2027, 1, 15, 23, 59), 2026, true},
-		{at(2027, 1, 16, 0, 0), 0, false}, // gone the day after the period end
+		{at(2027, 1, 3, 23, 59), 2026, true},
+		{at(2027, 1, 4, 0, 0), 0, false}, // gone the day after the period end
 		{at(2027, 6, 1, 0, 0), 0, false},
 		{at(2027, 12, 14, 23, 59), 0, false},
 		{at(2027, 12, 15, 0, 0), 2027, true}, // default rule
@@ -53,8 +53,8 @@ func TestWrappedNextBoundary(t *testing.T) {
 	loc := time.FixedZone("", -5*60*60)
 	cases := []struct{ now, want time.Time }{
 		{time.Date(2026, 12, 20, 12, 0, 0, 0, loc), time.Date(2026, 12, 27, 0, 0, 0, 0, loc)},
-		{time.Date(2026, 12, 27, 0, 0, 0, 0, loc), time.Date(2027, 1, 16, 0, 0, 0, 0, loc)},
-		{time.Date(2027, 1, 16, 0, 0, 0, 0, loc), time.Date(2027, 12, 15, 0, 0, 0, 0, loc)},
+		{time.Date(2026, 12, 27, 0, 0, 0, 0, loc), time.Date(2027, 1, 4, 0, 0, 0, 0, loc)},
+		{time.Date(2027, 1, 4, 0, 0, 0, 0, loc), time.Date(2027, 12, 15, 0, 0, 0, 0, loc)},
 		{time.Date(2027, 12, 31, 0, 0, 0, 0, loc), time.Date(2028, 1, 16, 0, 0, 0, 0, loc)},
 	}
 	for _, c := range cases {

@@ -41,8 +41,9 @@ type wrappedDates struct {
 // wrappedExceptions overrides the default rule for some years.
 var wrappedExceptions = map[int]wrappedDates{
 	// Koushin statistics only exist from 15 Dec 2026 (0.3.3), so the first
-	// Wrapped waits until 27 Dec to include those days.
-	2026: {PeriodStart: date(2026, 12, 27), Cutoff: date(2026, 12, 27), PeriodEnd: date(2027, 1, 15)},
+	// Wrapped waits until 27 Dec to include those days. It's a first try, so
+	// it also ends sooner.
+	2026: {PeriodStart: date(2026, 12, 27), Cutoff: date(2026, 12, 27), PeriodEnd: date(2027, 1, 3)},
 }
 
 // wrappedDatesFor returns the dates of year's Wrapped.
