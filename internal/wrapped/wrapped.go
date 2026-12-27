@@ -8,9 +8,12 @@ package wrapped
 //     images it uses and freezes everything, encrypted, next to the
 //     statistics. It is never regenerated from live data.
 //   - The tray item "Koushin Wrapped <year>" appears only once that's done,
-//     and disappears after the period (the file is kept).
+//     and disappears after the period. Everything made for it is deleted
+//     then, so it takes no space; the statistics themselves are kept.
 //   - If AniList fails, generation retries later (30 min, 2 h, then every
-//     6 h and at each start). It never freezes without AniList's data.
+//     6 h and at each start). It never freezes without AniList's data. If
+//     only the opening's audio is missing, just that is asked for again,
+//     every 10 min (see opening.go).
 //   - Clicking the item serves the page on 127.0.0.1 (random port, token)
 //     and opens it in the browser with openBrowser.
 //
@@ -30,6 +33,8 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,7 +130,7 @@ func Tick(ctx context.Context) {
 	if ok {
 		keep = year
 	}
-	removeOldOpenings(statsDir(), keep)
+	removeOldWrapped(statsDir(), keep)
 	switch {
 	case !ok || codec == nil || wrapped.nothing[year]:
 		wrappedShowLocked(0)
@@ -144,6 +149,25 @@ func Tick(ctx context.Context) {
 		}
 		wrapped.generating = true
 		go wrappedGenerateAndFreeze(ctx, year, dates, codec)
+	}
+}
+
+// wrappedFile matches the files made for one year's Wrapped: the frozen
+// Wrapped, its opening's audio and state, and half-written ones.
+var wrappedFile = regexp.MustCompile(`^wrapped-(\d{4})(-opening)?\.`)
+
+// removeOldWrapped deletes everything made for the Wrapped of every year but
+// keep (0 keeps none).
+func removeOldWrapped(dir string, keep int) {
+	files, _ := filepath.Glob(filepath.Join(dir, "wrapped-*.*"))
+	for _, f := range files {
+		m := wrappedFile.FindStringSubmatch(filepath.Base(f))
+		if m == nil || m[1] == strconv.Itoa(keep) {
+			continue
+		}
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logAppend("wrapped: can't delete ", filepath.Base(f), ": ", err.Error())
+		}
 	}
 }
 
@@ -196,7 +220,17 @@ func wrappedGenerateAndFreeze(ctx context.Context, year int, dates wrappedDates,
 			return
 		}
 		wait := wrappedRetry[min(wrapped.failures, len(wrappedRetry)-1)]
-		wrapped.failures++
+		var opening errOpeningWait
+		switch {
+		case errors.As(err, &opening) && opening.audio:
+			wait = openingAudioRetry
+			wrapped.failures = 0 // everything else worked
+		case errors.As(err, &opening):
+			wait = min(wait, openingLookupRetry)
+			wrapped.failures++
+		default:
+			wrapped.failures++
+		}
 		wrapped.retryAt = time.Now().Add(wait)
 		logAppend(fmt.Sprintf("wrapped: generating %d failed (%s); trying again in %s", year, err.Error(), wait))
 	}
@@ -212,6 +246,9 @@ func wrappedGenerate(ctx context.Context, dir string, year int, dates wrappedDat
 	}
 	token, uid := app.Account()
 	ua := app.UserAgent()
+	if err := retryOpeningAudio(ctx, dir, year, now, ua); err != nil {
+		return 0, fmt.Errorf("opening: %w", err)
+	}
 	p := newALPacer(ua)
 	in := wrappedInputs{Year: year, Dates: dates, Now: now, Koushin: ky}
 	if token != "" && uid > 0 {

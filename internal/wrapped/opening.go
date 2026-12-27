@@ -6,10 +6,12 @@ package wrapped
 //
 //   - The audio is downloaded while Wrapped is made, so the page never waits
 //     for AnimeThemes. It's a separate file next to the frozen Wrapped, and
-//     is deleted when the Wrapped period is over.
+//     is deleted with it when the Wrapped period is over.
 //   - If AnimeThemes can't be reached, making Wrapped is tried again (like
 //     any other failure) for a day. After that Wrapped opens without the
-//     sound and the page shows the song's title instead.
+//     sound and the page shows the song's title instead. While it waits for
+//     a known audio file, only that file is asked for every few minutes: the
+//     rest of Wrapped (AniList) is fetched again once it's here.
 //
 // Only AniList IDs are sent, and the audio file is requested by its address.
 
@@ -45,6 +47,23 @@ type wrappedOpening struct {
 var wrappedOpeningWait = 24 * time.Hour
 
 const (
+	// openingAudioRetry is the wait before the audio is asked for again: one
+	// small request.
+	openingAudioRetry = 10 * time.Minute
+	// openingLookupRetry is the longest wait when the shows couldn't be looked
+	// up, so there's no audio to ask for yet. GetThemes itself waits up to 2 h.
+	openingLookupRetry = 2 * time.Hour
+)
+
+// errOpeningWait is a failed attempt that only lacks the opening.
+type errOpeningWait struct {
+	error
+	audio bool // the audio's address is known
+}
+
+func (e errOpeningWait) Unwrap() error { return e.error }
+
+const (
 	openingLookups  = 8        // shows looked up at most
 	openingMaxAudio = 16 << 20 // openings are 2-4 MB
 )
@@ -54,6 +73,8 @@ const (
 type openingState struct {
 	Since time.Time `json:"since"`
 	URL   string    `json:"url,omitempty"` // the downloaded audio's address
+	// Want is the audio that couldn't be downloaded yet.
+	Want string `json:"want,omitempty"`
 }
 
 func openingStatePath(dir string, year int) string {
@@ -91,16 +112,6 @@ func writeFileViaTemp(path string, b []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// removeOldOpenings deletes the opening files of every year but keep.
-func removeOldOpenings(dir string, keep int) {
-	files, _ := filepath.Glob(filepath.Join(dir, "wrapped-*-opening.*"))
-	for _, f := range files {
-		if keep == 0 || !strings.HasPrefix(filepath.Base(f), fmt.Sprintf("wrapped-%d-", keep)) {
-			_ = os.Remove(f)
-		}
-	}
-}
-
 // loadOpeningAudio returns the saved audio of year's opening, or nil.
 func loadOpeningAudio(dir string, year int) *wrappedImage {
 	b, err := os.ReadFile(openingAudioPath(dir, year))
@@ -111,6 +122,41 @@ func loadOpeningAudio(dir string, year int) *wrappedImage {
 }
 
 func isOgg(b []byte) bool { return bytes.HasPrefix(b, []byte("OggS")) }
+
+// retryOpeningAudio asks again for the audio that an earlier attempt couldn't
+// get. An error means it's still not there: the rest can wait.
+func retryOpeningAudio(ctx context.Context, dir string, year int, now time.Time, ua string) error {
+	st := loadOpeningState(dir, year)
+	if st.Want == "" || st.Since.After(now) || now.Sub(st.Since) >= wrappedOpeningWait {
+		return nil
+	}
+	if err := st.download(ctx, dir, year, st.Want, ua); err != nil {
+		return errOpeningWait{err, true}
+	}
+	return saveOpeningState(dir, year, st)
+}
+
+// download gets the audio and saves it. Audio that will never be there is
+// not an error.
+func (st *openingState) download(ctx context.Context, dir string, year int, url, ua string) error {
+	st.Want = url
+	audio, err := downloadOpening(ctx, url, ua)
+	if errors.Is(err, errAudioMissing) {
+		st.Want = "" // use the title
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := writeFileViaTemp(openingAudioPath(dir, year), audio); err != nil {
+		return err
+	}
+	st.URL, st.Want = url, ""
+	return nil
+}
 
 // prepareWrappedOpening picks the opening and gets its audio. It returns an
 // error only while it's worth trying again later.
@@ -123,19 +169,9 @@ func prepareWrappedOpening(ctx context.Context, dir string, in *wrappedInputs, u
 	if err == nil && op != nil && op.Audio != "" {
 		have := st.URL == op.Audio && loadOpeningAudio(dir, in.Year) != nil
 		if !have {
-			var audio []byte
-			audio, err = downloadOpening(ctx, op.Audio, ua)
-			if err == nil {
-				if err = os.MkdirAll(dir, 0o700); err == nil {
-					err = writeFileViaTemp(openingAudioPath(dir, in.Year), audio)
-				}
-				if err == nil {
-					st.URL = op.Audio
-				}
-			}
-			if errors.Is(err, errAudioMissing) {
-				err = nil // it will never be there: use the title
-			}
+			err = st.download(ctx, dir, in.Year, op.Audio, ua)
+		} else {
+			st.Want = ""
 		}
 	}
 	in.Opening = op
@@ -146,7 +182,10 @@ func prepareWrappedOpening(ctx context.Context, dir string, in *wrappedInputs, u
 		logAppend("wrapped: opening without its audio: ", err.Error())
 		return nil
 	}
-	return err
+	if err != nil {
+		return errOpeningWait{err, st.Want != ""}
+	}
+	return nil
 }
 
 // openingShow is a show that can be in the game.

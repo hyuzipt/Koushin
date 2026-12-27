@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -203,8 +205,12 @@ func TestPrepareWrappedOpening(t *testing.T) {
 	defer func() { testThemes = map[int][]Theme{} }()
 
 	ctx := context.Background()
-	if err := prepareWrappedOpening(ctx, dir, &in, "t"); err == nil {
-		t.Fatal("no error while the audio can't be fetched")
+	var wait errOpeningWait
+	if err := prepareWrappedOpening(ctx, dir, &in, "t"); !errors.As(err, &wait) || !wait.audio {
+		t.Fatalf("while the audio can't be fetched: %v", err)
+	}
+	if st := loadOpeningState(dir, in.Year); st.Want == "" {
+		t.Fatal("doesn't remember which audio to ask for")
 	}
 	in.Now = in.Now.Add(23 * time.Hour)
 	if err := prepareWrappedOpening(ctx, dir, &in, "t"); err == nil {
@@ -232,16 +238,119 @@ func TestPrepareWrappedOpening(t *testing.T) {
 	if err := prepareWrappedOpening(ctx, dir, &in, "t"); err != nil || hits != n {
 		t.Fatalf("downloaded again (%d): %v", hits-n, err)
 	}
-	removeOldOpenings(dir, in.Year)
+	removeOldWrapped(dir, in.Year)
 	if loadOpeningAudio(dir, in.Year) == nil {
 		t.Fatal("removed during the period")
 	}
-	removeOldOpenings(dir, 0)
+	removeOldWrapped(dir, 0)
 	if files, _ := os.ReadDir(dir); len(files) != 0 {
 		t.Fatalf("left behind: %v", files)
 	}
 	if _, err := downloadOpening(ctx, "https://example.com/x.ogg", ""); !errors.Is(err, errAudioMissing) {
 		t.Errorf("another host was asked: %v", err)
+	}
+}
+
+// While only the audio is missing, just the audio is asked for again, soon,
+// and AniList isn't.
+func TestOpeningAudioRetry(t *testing.T) {
+	down, hits := true, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte("OggS and the song"))
+	}))
+	defer srv.Close()
+	oldClient, oldApp := openingClient, app
+	openingClient = &http.Client{Transport: rewriteHost{srv.Client().Transport, strings.TrimPrefix(srv.URL, "https://")}}
+	dir := t.TempDir()
+	app.StatsDir = func() string { return dir }
+	app.StatsDB = func() *stats.Store { return nil }
+	app.Account = func() (string, int) { return "", 0 }
+	app.UserAgent = func() string { return "t" }
+	defer func() {
+		openingClient, app = oldClient, oldApp
+		wrapped.failures, wrapped.retryAt, wrapped.nothing = 0, time.Time{}, nil
+	}()
+
+	const year, url = 2026, "https://a.animethemes.moe/X-OP1.ogg"
+	ctx, dates := context.Background(), wrappedDatesFor(2026)
+	state := func(since time.Duration) {
+		if err := saveOpeningState(dir, year, openingState{Since: time.Now().Add(-since), Want: url}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Still down: again in 10 minutes, however often anything failed before.
+	state(time.Hour)
+	wrapped.failures = 3
+	for range 2 {
+		wrappedGenerateAndFreeze(ctx, year, dates, nil)
+		if wait := time.Until(wrapped.retryAt); wait < 9*time.Minute || wait > openingAudioRetry {
+			t.Fatalf("next try in %s", wait)
+		}
+	}
+	if hits != 2 || wrapped.failures != 0 || wrapped.nothing[year] {
+		t.Fatalf("hits %d, failures %d, went on %v", hits, wrapped.failures, wrapped.nothing[year])
+	}
+
+	// After a day it goes on without asking here.
+	state(25 * time.Hour)
+	if err := retryOpeningAudio(ctx, dir, year, time.Now(), "t"); err != nil || hits != 2 {
+		t.Fatalf("after a day: %v, hits %d", err, hits)
+	}
+
+	// It's back: saved, remembered, and the rest goes on.
+	down = false
+	state(time.Hour)
+	wrappedGenerateAndFreeze(ctx, year, dates, nil)
+	if st := loadOpeningState(dir, year); st.URL != url || st.Want != "" || loadOpeningAudio(dir, year) == nil {
+		t.Fatalf("not saved: %+v", st)
+	}
+	if !wrapped.nothing[year] {
+		t.Fatal("the rest didn't go on")
+	}
+}
+
+// After the period everything made for Wrapped is gone, and nothing else.
+func TestRemoveOldWrapped(t *testing.T) {
+	dir := t.TempDir()
+	other := []string{"2026-12.dat", "index.dat", "session.dat", "wrapped-notes.txt"}
+	old := []string{"wrapped-2026.dat", "wrapped-2026.dat.tmp", "wrapped-2026-opening.ogg", "wrapped-2026-opening.json"}
+	current := []string{"wrapped-2027.dat", "wrapped-2027-opening.ogg", "wrapped-2027-opening.json"}
+	for _, name := range slices.Concat(other, old, current) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "wrapped-test"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...[]string) {
+		t.Helper()
+		var got []string
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			if !f.IsDir() {
+				got = append(got, f.Name())
+			}
+		}
+		all := slices.Concat(want...)
+		slices.Sort(all)
+		slices.Sort(got)
+		if !slices.Equal(got, all) {
+			t.Fatalf("left %v, want %v", got, all)
+		}
+	}
+	removeOldWrapped(dir, 2027)
+	check(other, current)
+	removeOldWrapped(dir, 0)
+	check(other)
+	if _, err := os.Stat(filepath.Join(dir, "wrapped-test")); err != nil {
+		t.Fatal("removed the test folder")
 	}
 }
 

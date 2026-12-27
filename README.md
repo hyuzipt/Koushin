@@ -96,7 +96,7 @@ If a [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) server is running a
 
 Settings, your AniList token, manual matches, the AnimeThemes cache (`animethemes.json`) and `koushin.log` are stored in `%AppData%\Koushin`.
 
-Koushin also keeps private, encrypted statistics about your watching in that folder, used for your yearly Koushin Wrapped. They never leave your computer: no analytics, no cloud. Wrapped is made on your computer too, with your list and activity from AniList. For its "guess the opening" game, Koushin downloads one opening from AnimeThemes, keeps it in that folder and deletes it when the Wrapped period is over.
+Koushin also keeps private, encrypted statistics about your watching in that folder, used for your yearly Koushin Wrapped. They never leave your computer: no analytics, no cloud. Wrapped is made on your computer too, with your list and activity from AniList. For its "guess the opening" game, Koushin downloads one opening from AnimeThemes. Wrapped is made once and kept in that folder, so opening it again needs no new requests, and it's deleted with its images and opening when the Wrapped period is over.
 
 </details>
 
