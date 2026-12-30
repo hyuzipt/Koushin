@@ -1,0 +1,66 @@
+[package]
+name = "koushin"
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+description = "Shows the anime you watch in mpv on Discord and keeps AniList up to date"
+publish = false
+
+[[bin]]
+name = "Koushin"
+path = "src/main.rs"
+
+[features]
+# For the exe that people download. Without it, Koushin is a test copy: it
+# doesn't make itself the one that starts with Windows, it keeps no statistics
+# (see src/stats/key.rs), and the variables for tests work (see config.rs).
+release = []
+# Together with the first one: can make a test Wrapped of the year so far.
+wrapped-test = ["release"]
+
+[dependencies]
+echidna = { git = "https://github.com/hyuzipt/Echidna" }
+miniz_oxide = "0.9.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Puts the icon and version info in the exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 16
+panic = "abort"
+
+# Builds in seconds, for trying things out. The exe is a bit bigger.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 256
+incremental = true
